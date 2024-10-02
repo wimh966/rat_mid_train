@@ -1,0 +1,151 @@
+# the tokenized_data has already concat all the samples together
+# we use np.memmap to deal with lm tasks because it suits large files well
+import torch
+import math
+import numpy as np
+import os
+import torch.distributed as dist
+from ..utils.registry import data_registry
+
+
+bytes2datatype = {
+    1: np.uint8,
+    2: np.uint16,
+    4: np.uint32
+}
+
+#TODO: support drop_last=False
+@data_registry.register("lm_ordered")
+class LMOrderedDataloader: # ensure that we only iterate it just once. Otherwise, I think for LM tasks, it's better to use LMRandomDataloader.
+    # based on samples (* seq_len = tokens)
+    # ddp used as many gpu as we have here
+    def __init__(
+        self,
+        tokenized_file_path,  # always passed tokenized_file_path
+        num_bytes,  # the data type that you used to store tokens
+        batch_size,
+        seq_len,  # seq_len of the LM tasks
+        limit_tokens=-1,
+        drop_last=True,
+        **kwargs, 
+    ):
+        self.tokenized_file_path = tokenized_file_path
+        self.num_bytes = num_bytes 
+        self.batch_size = batch_size
+        self.seq_len = seq_len
+        self.drop_last = drop_last
+        # split samples here
+        assert self.drop_last == True, "drop_last=True has not been implemented"
+        self.gpu_id = int(os.getenv("RANK", -1))
+        ngpus = dist.get_world_size() if self.gpu_id != -1 else 1
+        arr = np.memmap(self.tokenized_file_path, dtype=bytes2datatype.get(self.num_bytes), mode="r")
+        if limit_tokens == -1:
+            limit_tokens = len(arr) - 1
+        global_batch_size = ngpus * self.batch_size * kwargs.get("gradient_accumulation_steps", 1)
+        limit_tokens = int(limit_tokens / global_batch_size / self.seq_len) * self.seq_len * global_batch_size
+        assert limit_tokens <= len(arr) - 1, "It's better to use LMRandomDataloader if you want to iterate datasets once more"
+        self.nsamples = limit_tokens // self.seq_len # total samples
+        nsamples_per_gpu = self.nsamples // ngpus
+        self.start = max(self.gpu_id, 0) * nsamples_per_gpu
+        self.end = self.start + nsamples_per_gpu # [start, end)
+
+    def __len__(self, ):
+        return self.end - self.start
+
+    def get_batch(self, offset_row):
+        # get batch starting at offset_row
+        arr = np.memmap(
+            self.tokenized_file_path,
+            dtype=bytes2datatype.get(self.num_bytes),
+            mode="r",
+            offset=offset_row * self.seq_len * self.num_bytes,
+            shape=(self.batch_size * self.seq_len + 1)
+        )
+        x = torch.from_numpy(arr[: -1].astype(np.int64)).reshape(self.batch_size, self.seq_len)
+        y = torch.from_numpy(arr[1:].astype(np.int64)).reshape(self.batch_size, self.seq_len)
+        x, y = x.pin_memory().to("cuda", non_blocking=True), y.pin_memory().to(
+            "cuda", non_blocking=True
+        )
+        return x, y  # return input and labels in torch format
+
+    def get_fixlen_iter(self):
+        for i in range(self.start, self.end, self.batch_size):
+            self.last_iter = i
+            yield self.get_batch(i)
+
+    def __iter__(self, ):
+        return self.get_fixlen_iter()
+
+
+@data_registry.register("lm_random")
+class LMRandomDataloader:  # Random sampling all the data, limit_tokens restrict the number of sampling
+
+    def __init__(
+        self,
+        tokenized_file_path,  # always passed tokenized_file_path
+        num_bytes,  # the data type that you used to store tokens
+        batch_size,
+        seq_len,  # seq_len of the LM tasks
+        limit_tokens=-1,
+        drop_last=True,
+        seed=0,
+        **kwargs, # gradient_accumulation_steps here, because we will drop last
+    ):
+        self.tokenized_file_path = tokenized_file_path
+        self.num_bytes = num_bytes 
+        self.batch_size = batch_size
+        self.seq_len = seq_len
+        self.seed = seed
+        self.drop_last = drop_last
+        # split samples here
+        assert self.drop_last == True, "drop_last=False has not been implemented"
+        self.gpu_id = int(os.getenv("RANK", -1))
+        ngpus = dist.get_world_size() if self.gpu_id != -1 else 1
+        arr = np.memmap(self.tokenized_file_path, dtype=bytes2datatype.get(self.num_bytes), mode="r")
+        if limit_tokens == -1:
+            limit_tokens = len(arr) - 1
+        global_batch_size = ngpus * self.batch_size * kwargs.get("gradient_accumulation_steps", 1)
+        limit_tokens = int(limit_tokens / global_batch_size / self.seq_len) * self.seq_len * global_batch_size
+        assert seq_len + 1 <= len(arr), "There should be at least one sample"
+        self.nsamples = limit_tokens // self.seq_len # total samples
+        nsamples_per_gpu = self.nsamples // ngpus
+        self.start = max(self.gpu_id, 0) * nsamples_per_gpu
+        self.end = self.start + nsamples_per_gpu # [start, end)
+        self.gen = torch.Generator().manual_seed(self.seed + max(self.gpu_id, 0))
+
+    def __len__(self, ):
+        return self.end - self.start
+
+    def get_batch(self,): # number of the current sample
+        arr = np.memmap(
+            self.tokenized_file_path,
+            dtype=bytes2datatype.get(self.num_bytes),
+            mode="r",
+        )
+        ids = torch.randint(
+            len(arr) - self.seq_len - 1, (self.batch_size, ), generator=self.gen
+        )
+        x = torch.stack(
+            [
+                torch.from_numpy((arr[id : id + self.seq_len]).astype(np.int64))
+                for id in ids
+            ]
+        )
+        y = torch.stack(
+            [
+                torch.from_numpy((arr[id + 1 : id + 1 + self.seq_len]).astype(np.int64))
+                for id in ids
+            ]
+        )
+        x, y = x.pin_memory().to("cuda", non_blocking=True), y.pin_memory().to(
+            "cuda", non_blocking=True
+        )
+        return x, y
+
+    def get_fixlen_iter(self):
+        for i in range(self.start, self.end, self.batch_size):
+            self.last_iter = i
+            yield self.get_batch()
+
+    def __iter__(self, ):
+        return self.get_fixlen_iter()

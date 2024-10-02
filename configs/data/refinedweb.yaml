@@ -1,0 +1,18 @@
+_name_: refinedweb
+seq_len: 1024
+num_bytes: 2
+vocab_size: 320000
+train:
+  _name_: lm_ordered
+  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/refinedweb/llama-train.bin"
+  batch_size: 16
+  num_bytes: ${num_bytes}
+  seq_len: ${seq_len}
+  vocab_size: ${vocab_size}
+val:
+  _name_: lm_ordered
+  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/refinedweb/llama-val-tmp.bin"
+  batch_size: 32
+  num_bytes: ${num_bytes}
+  seq_len: ${seq_len}
+  vocab_size: ${vocab_size}

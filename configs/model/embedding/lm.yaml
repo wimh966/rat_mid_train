@@ -1,0 +1,12 @@
+_name_: lm
+vocab_size: ${data.vocab_size}
+seq_len: ${data.seq_len}
+d_model: ${model.backbone.d_model}
+embd_drop: 0.0
+init: ${model.backbone.init}
+pos_emb:
+  _name_: rope
+  kv_channels: ${oc.select:model.backbone.d_head,null}
+  rotary_interleaved: false
+  seq_len_interpolation_factor: null
+  rotary_base: 10000

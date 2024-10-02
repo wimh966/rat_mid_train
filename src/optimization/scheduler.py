@@ -1,16 +1,13 @@
 import math
+import torch
 from torch.optim.lr_scheduler import (
     MultiStepLR,
     CosineAnnealingLR,
 )
+from ..utils.registry import lr_scheduler_registry as registry
 
 
-__all__ = [
-    "_MultiStepLR",
-    "_CosineAnnealingLR",
-]
-
-
+@registry.register("multistep")
 class _MultiStepLR(MultiStepLR):
 
     def __init__(self, optimizer, **kwargs):
@@ -20,6 +17,7 @@ class _MultiStepLR(MultiStepLR):
         super(_MultiStepLR, self).__init__(optimizer, **kwargs)
 
 
+@registry.register("cosine")
 class _CosineAnnealingLR(CosineAnnealingLR):
     def __init__(self, optimizer, **kwargs):
         self.warmup_iter = 0
@@ -48,3 +46,7 @@ class _CosineAnnealingLR(CosineAnnealingLR):
             / 2
             for base_lr in self.base_lrs
         ]
+
+
+registry.register("plateau", torch.optim.lr_scheduler.ReduceLROnPlateau)
+registry.register("step", torch.optim.lr_scheduler.StepLR)

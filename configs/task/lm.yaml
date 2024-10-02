@@ -1,0 +1,5 @@
+_name_: lm
+loss: cross_entropy
+tie_embedding: true
+metric_names:
+  - ppl

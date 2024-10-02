@@ -1,0 +1,108 @@
+"""Paste from repo S4 by albert gu"""
+
+"""Implementations of different types of residual functions."""
+import torch
+from torch import nn
+from ...utils.registry import residual_registry as registry
+
+
+class Residual(nn.Module):
+    """Residual connection with constant affine weights.
+
+    Can simulate standard residual, no residual, and "constant gates".
+    """
+
+    def __init__(self, i_layer, d_input, d_output, alpha=1.0, beta=1.0):
+        # print("ConstantResidual extra kwargs", kwargs)
+        super().__init__()
+        assert (d_input == d_output) or alpha == 0.0
+        self.i_layer = i_layer
+        self.d_input = d_input
+        self.d_output = d_output
+        self.alpha = alpha
+        self.beta = beta
+
+    def forward(self, x, y):
+        y = self.beta * y if self.beta != 1.0 else y
+        return self.alpha * x + y if self.alpha else y
+
+
+class Affine(Residual):
+    """Residual with learnable scalar multipliers on the main branch.
+
+    Arguments:
+    - scalar: Single scalar multiplier, or one per dimension
+    - scale, power: Initialize to scale * layer_num**(-power)
+    """
+
+    def __init__(self, *args, scalar=True, gamma=0.0, **kwargs):
+        # print("ConstantResidual extra kwargs", kwargs)
+        super().__init__(*args, **kwargs)
+        self.scalar = scalar
+        self.gamma = gamma
+
+        c = self.beta * self.i_layer ** (-self.gamma)
+        d = 1 if self.scalar else self.d_input
+        self.affine = nn.Parameter(c * torch.ones(d))
+
+    def forward(self, x, y):
+        c = self.affine
+        return self.alpha * x + c * y  # looks like something like gating
+
+
+class Identity(Residual):
+    def __init__(self, *args):
+        super().__init__(*args, alpha=0.0, beta=1.0)
+
+
+class Highway(Residual):  # TODO: check the correctness of the implementation
+    def __init__(self, *args, scaling_correction=False, elemwise=False):
+        super().__init__(*args)
+        self.scaling_correction = 1.732 if scaling_correction else 1.0
+        self.elemwise = elemwise
+        self.Wx = nn.Linear(self.d_input, self.d_input)
+        if self.elemwise:
+            self.Wy = nn.Parameter(torch.randn(self.d_input))
+        else:
+            self.Wy = nn.Linear(self.d_input, self.d_input)
+
+    def forward(self, x, y):
+        if self.elemwise:
+            y = self.Wy * y
+        else:
+            y = self.Wy(y)
+        r = torch.sigmoid(self.Wx(x) + y)  # to calculate the gating
+        z = self.scaling_correction * (1.0 - r) * x + r * y
+        return z
+
+
+class DecayResidual(Residual):  # TODO: check the correctness of the implementation
+    """Residual connection that can decay the linear combination depending on depth."""
+
+    def __init__(self, *args, power=0.5, l2=True):
+        # print("DecayResidual extra kwargs", kwargs)
+        super().__init__(*args)
+        self.power = power
+        self.l2 = l2
+
+    def forward(self, x, y):
+        beta = self.i_layer ** (-self.power)
+        if self.l2:
+            alpha = (1.0 - beta**2) ** 0.5
+        else:
+            alpha = 1.0 - beta
+
+        return alpha * x + beta * y
+
+
+registry.register("I", Identity)
+registry.register("R", Residual)
+registry.register("H", Highway)
+registry.register("D", DecayResidual)
+registry.register("A", Affine)
+registry.register("none", Identity)
+registry.register("identity", Identity)
+registry.register("residual", Residual)
+registry.register("highway", Highway)
+registry.register("decay", DecayResidual)
+registry.register("affine", Affine)
