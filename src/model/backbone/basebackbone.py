@@ -49,7 +49,7 @@ class BaseBackbone(nn.Module):
     ):
         pass
 
-    @property
+    # flops shouldn't be marked as a property
     def nflops(
         self,
     ):

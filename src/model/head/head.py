@@ -35,9 +35,8 @@ class BaseHead(nn.Module):
     def d_output(self):
         return self.vocab_size
 
-    @property
-    def nflops(self, bs, seq_len):
-        return 2 * bs * seq_len * self.d_input * self.d_output
+    def nflops(self):
+        pass
 
     @property
     def nparams(
@@ -92,7 +91,6 @@ class LMHead(BaseHead):
     def d_output(self):
         return self.vocab_size
 
-    @property
     def nflops(self, bs, seq_len):
         return 2 * bs * seq_len * self.d_input * self.d_output
 

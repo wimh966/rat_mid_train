@@ -19,10 +19,11 @@ from ..utils.registry import (
     optimizer_registry,
 )
 from ..task.task import BaseTask
+
 name2torchdtype = {
     "float32": torch.float32,
     "float16": torch.float16,
-    "bfloat16": torch.bfloat16
+    "bfloat16": torch.bfloat16,
 }
 
 
@@ -60,18 +61,34 @@ class Trainer:
         self.set_seed(config.trainer.seed)
 
         # dataloader, epoch, step
-        self.config = EasyDict(OmegaConf.to_container(config, resolve=True, throw_on_missing=True))
+        self.config = EasyDict(
+            OmegaConf.to_container(config, resolve=True, throw_on_missing=True)
+        )
         self.step = -1
         self.max_epoch = getattr(self.config.trainer, "max_epoch", 1)
-        self.global_batch_size = getattr(self.config.trainer, "global_batch_size", self.ngpus * self.config.data.train.batch_size)
-        assert self.global_batch_size % (self.ngpus * self.config.data.train.batch_size) == 0
-        self.gradient_accumulation_steps = self.global_batch_size // (self.ngpus * self.config.data.train.batch_size)        
+        self.global_batch_size = getattr(
+            self.config.trainer,
+            "global_batch_size",
+            self.ngpus * self.config.data.train.batch_size,
+        )
+        assert (
+            self.global_batch_size % (self.ngpus * self.config.data.train.batch_size)
+            == 0
+        )
+        self.gradient_accumulation_steps = self.global_batch_size // (
+            self.ngpus * self.config.data.train.batch_size
+        )
         self.build_dataloader()
         self.max_step = self.max_epoch * len(self.train_loader) // self.gradient_accumulation_steps # before optimizers
-
         self.set_load_save()
         self.build_task()
         self.build_optimizers()
+        # load checkpoint and consider ddp
+        self.resume_kwargs = self.load_checkpoint()
+        if self.gpu_id != -1:
+            self.task_wrapper = torch.nn.parallel.DistributedDataParallel(
+                self.task, device_ids=[self.local_rank], output_device=self.local_rank
+            ) # we use self.task to show information, but task_wrapper for training and inference
         self.set_logging()
         self.print_info()
 
@@ -87,7 +104,7 @@ class Trainer:
 
     def set_logging(
         self,
-    ):  
+    ):
         # set logging
         self.log_interval = getattr(self.config.trainer, "log_interval", False)
         self.logging_metrics = {
@@ -118,32 +135,53 @@ class Trainer:
                 self.config.wandb, self.logging_metrics, x_axis="step"
             )
 
-    def set_load_save(self, ):
+    def set_load_save(
+        self,
+    ):
         self.is_save_checkpoint = getattr(self.config.trainer, "save_checkpoint", False)
         self.is_load_checkpoint = getattr(self.config.trainer, "load_checkpoint", False)
-        self.save_interval = int(self.max_step * getattr(self.config.trainer, "save_interval", 0.1))
-        long_name = task_registry.get(self.config.task._name_).get_ckpt_name(self.config.task, self.config.model) # task+embedding+backbone+head
-        self.save_dir = os.path.join(self.config.trainer.save_dir, long_name, str(self.config.optimization.optimizer.lr).replace(".", "x"))
-        print("plan to save or load checkpoint in {} for each {} step".format(self.save_dir, self.save_interval))
+        self.save_interval = int(
+            self.max_step * getattr(self.config.trainer, "save_interval", 0.1)
+        )
+        long_name = task_registry.get(self.config.task._name_).get_ckpt_name(
+            self.config.task, self.config.model
+        )  # task+embedding+backbone+head
+        self.save_dir = os.path.join(
+            self.config.trainer.save_dir,
+            long_name,
+            str(self.config.optimization.optimizer.lr).replace(".", "x"),
+        )
+        print(
+            "plan to save or load checkpoint in {} for each {} step".format(
+                self.save_dir, self.save_interval
+            )
+        )
         if not os.path.exists(self.save_dir):
             os.makedirs(self.save_dir)
 
     def build_dataloader(self):
-        self.train_loader = util_config.instantiate(registry=data_registry, config=self.config.data.train)
-        self.val_loader = util_config.instantiate(registry=data_registry, config=self.config.data.val)
+        self.train_loader = util_config.instantiate(
+            registry=data_registry, config=self.config.data.train
+        )
+        self.val_loader = util_config.instantiate(
+            registry=data_registry, config=self.config.data.val
+        )
 
     def build_task(
         self,
     ):
         dtype = name2torchdtype.get(self.config.trainer.dtype)
         self.task = (
-            util_config.instantiate(task_registry, config=self.config.task, model_config=self.config.model, device=self.device, dtype=name2torchdtype.get(self.config.trainer.dtype))
+            util_config.instantiate(
+                task_registry,
+                config=self.config.task,
+                model_config=self.config.model,
+                device=self.device,
+                dtype=name2torchdtype.get(self.config.trainer.dtype),
+            )
             .to(self.device)
             .to(dtype)
         )
-        self.resume_kwargs = self.load_checkpoint()
-        if self.gpu_id != -1:
-            self.task = torch.nn.parallel.DistributedDataParallel(self.task, device_ids=[self.local_rank], output_device=self.local_rank)
 
     def build_optimizers(
         self,
@@ -159,30 +197,39 @@ class Trainer:
 
         # TODO: Add parameters with special hyperparameters and also print out for debugging
         # Configure scheduler
-        if getattr(self.config.optimization, "lr_scheduler", None):
+        if getattr(self.config.optimization, "lr_scheduler", None) is not None:
             if self.config.optimization.lr_scheduler._name_ == "cosine":
                 self.config.optimization.lr_scheduler.T_max = self.max_step
 
             self.lr_scheduler = util_config.instantiate(
                 lr_scheduler_registry,
                 self.config.optimization.lr_scheduler,
-                self.optimizer,
+                optimizer=self.optimizer,
             )
-        self.gradient_clipping = getattr(self.config.trainer, "gradient_clipping", False)
+        self.gradient_clipping = getattr(
+            self.config.trainer, "gradient_clipping", False
+        )
 
-    def print_info(
-        self, type="init"
-    ):
+    def print_info(self, type="init"):
         if self.gpu_id not in [-1, 0]:
             return
         if type == "init":
             print("the config is {}".format(self.config))
+            print("the length of train loader is {}".format(len(self.train_loader)))
+            print("the length of val laoder is {}".format(len(self.val_loader)))
+            print("the task is {}".format(self.task))
             # TODO: add task information (static method)
         elif type == "train":
             print("***** Running training *****")
             print("Global batch size = {}".format(self.global_batch_size))
-            print("Gradient Accumulation steps = {}".format(self.gradient_accumulation_steps))
-            print("Resume from step {} in total {} step".format(self.step, self.max_step))
+            print(
+                "Gradient Accumulation steps = {}".format(
+                    self.gradient_accumulation_steps
+                )
+            )
+            print(
+                "Resume from step {} in total {} step".format(self.step, self.max_step)
+            )
         elif type == "validate":
             pass
         else:
@@ -198,17 +245,14 @@ class Trainer:
                 f"{self.step}.pth",
             )
             ckpt = {
-                "task": (
-                    self.task.module.state_dict()
-                    if self.gpu_id == 0
-                    else self.task.state_dict()
-                ),
+                "task": self.task.state_dict(),
                 "config": self.config,
                 "params": self.task.nparams,
+                "step": self.step,
                 "optimizer": self.optimizer.state_dict(),
                 "lr_scheduler": (
                     self.lr_scheduler.state_dict()
-                    if getattr(self, "lr_scheduler", None)
+                    if getattr(self, "lr_scheduler", None) is not None
                     else None
                 ),
                 "resume_kwargs": resume_kwargs,
@@ -238,20 +282,27 @@ class Trainer:
             ckpt = torch.load(latest_checkpoint, map_location=self.device)
             self.task.load_state_dict(ckpt["task"])
             self.optimizer.load_state_dict(ckpt["optimizer"])
-            if getattr(self, "lr_scheduler", None):
+            if getattr(self, "lr_scheduler", None) is not None:
                 self.lr_scheduler.load_state_dict(ckpt["lr_scheduler"])
             self.step = ckpt["step"]
             return ckpt["resume_kwargs"]
         return {}
 
-    def forward(self, ):
+    def forward(
+        self,
+    ):
         pass
 
-    def train(self, ):
+    def validate(self, ):
+        pass
+
+    def train(
+        self,
+    ):
         if self.step >= self.max_step:
             return
         self.print_info("train")
-        self.task.train()
+        self.task_wrapper.train()
         self.optimizer.zero_grad()
         train_iterator = tqdm(
             range(self.step, self.max_step),
@@ -259,17 +310,17 @@ class Trainer:
             disable=self.gpu_id not in [-1, 0],
         )
         trainloader_iter = iter(self.train_loader)
-        for i in range(0, self.step):
+        for i in range(0, self.step + 1):
             for j in range(self.gradient_accumulation_steps):
                 # for reproduction
                 next(trainloader_iter)
 
         for i in train_iterator:
             torch.cuda.synchronize()
-            t0 = time.time() #TODO: Put the timing in callbacks
+            t0 = time.time()  # TODO: Put the timing in callbacks
             train_loss = 0.0
             for micro_step in range(self.gradient_accumulation_steps):
-                inputs, labels = next(trainloader_iter)
+                inputs, labels, *extra_args = next(trainloader_iter)
                 loss = self.forward(inputs, labels)
                 loss = loss / self.gradient_accumulation_steps
                 train_loss += loss.item()
@@ -277,7 +328,9 @@ class Trainer:
 
             # finish the step
             if self.gradient_clipping is not False:
-                torch.nn.utils.clip_grad_norm_(self.task.parameters(), self.gradient_clipping)
+                torch.nn.utils.clip_grad_norm_(
+                    self.task.parameters(), self.gradient_clipping
+                )
             self.optimizer.step()
             self.lr_scheduler.step()
             self.optimizer.zero_grad()
@@ -285,14 +338,24 @@ class Trainer:
             t2 = time.time()
             self.step += 1
             if self.gpu_id in [-1, 0] and (self.step + 1) % self.log_interval == 0:
-                #TODO: add eval_interval
-                self.logging_metrics.update({
-                    "train_loss": train_loss,
-                    "step": self.step,
-                    "lr": self.optimizer.param_groups[0]["lr"],
-                    "fwd+bwd": (t2 - t0)})
-                # TODO: add train_metrics here
-                self.wandblog.record(self.logging_metrics) if self.config.wandb_use else print(self.logging_metrics)
+                if self.config.trainer.eval_when_log:
+                    val_loss, *extra_out = self.validate()
+                else:
+                    val_loss = 0.0
+                self.logging_metrics.update(
+                    {
+                        "train_loss": train_loss,
+                        "val_loss": val_loss,
+                        "step": self.step,
+                        "lr": self.optimizer.param_groups[0]["lr"],
+                        "fwd+bwd": (t2 - t0),
+                    }
+                )
+                # TODO: add train metrics and val metrics here
+                (
+                    self.wandblog.record(self.logging_metrics)
+                    if self.config.wandb_use
+                    else print(self.logging_metrics)
+                )
 
             self.save_checkpoint(**{"resume_step": self.step})
-

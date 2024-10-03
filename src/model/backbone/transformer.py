@@ -285,7 +285,7 @@ class TransformerBackbone(BaseBackbone):
         self,
         hidden_states,
         return_state=False,  # whether to return kv cache, should be set as True in the prefill phase of generation
-        **kwargs,  # check whether rotary_embedding is here, also contains device and dtype
+        **kwargs,  # check whether rotary_embedding is here
     ):
         k_states = [] if return_state else None
         v_states = [] if return_state else None
@@ -335,7 +335,6 @@ class TransformerBackbone(BaseBackbone):
             + f"{model_config.ln}"
         )
 
-    @property
     def nflops(self, bs, seq_len):
         attn_qo = 2 * bs * seq_len * self.d_attn * self.d_model
         attn_kv = (
@@ -360,10 +359,9 @@ class TransformerBackbone(BaseBackbone):
         attn_kv = (
             2 * (self.d_attn // self.num_q_heads) * self.num_kv_heads * self.d_model
         )
-        return self.num_layers * (attn_qo + attn_kv) + self.mlp_nparams()
+        return self.num_layers * (attn_qo + attn_kv) + self.mlp_nparams
         # + self.vocab_size * self.d_model # calculate in the embedding part
 
-    @property
     def mlp_nflops(self, bs, seq):
         # as they're all linear layers. The flops just scales with the parameters
         mlp = 0
@@ -378,7 +376,7 @@ class TransformerBackbone(BaseBackbone):
         self,
     ):
         mlp = 0
-        for layer in self.model.layers:
+        for layer in self.layers:
             for para in layer.mlp.parameters():
                 if len(para.shape) != 1:
                     mlp += para.numel()

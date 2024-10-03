@@ -5,6 +5,7 @@ import wandb
 import torch
 import torch.distributed as dist
 from omegaconf import OmegaConf
+
 project_root = os.path.dirname(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 )
@@ -12,11 +13,13 @@ print(project_root)
 sys.path.insert(0, project_root)
 from src.trainer.lm_trainer import LMTrainer
 from src.utils.registry import get_all_registries
+
 registries = get_all_registries()
 import src.model
 import src.task
 import src.optimization
-import src.data # to load all the things into registries
+import src.data  # to load all the things into registries
+
 for registry in registries:
     registry._is_register = False
 
@@ -36,9 +39,14 @@ def main(config):
     print("Finish Training!")
     print("Begin to validate!")
     val_loss, val_ppl = trainer.validate()
-    print("The validation loss is {:.4f} and validation ppl is {:.4f}".format(val_loss, val_ppl))
+    print(
+        "The validation loss is {:.4f} and validation ppl is {:.4f}".format(
+            val_loss, val_ppl
+        )
+    )
     if gpu_id in [-1, 0] and config.wandb_use:
         wandb.finish()
+
 
 if __name__ == "__main__":
     OmegaConf.register_new_resolver("eval", eval)

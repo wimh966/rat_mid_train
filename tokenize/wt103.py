@@ -1,5 +1,6 @@
 from argparse import ArgumentParser
 import os
+import tiktoken
 from datasets import load_dataset
 from itertools import chain
 import numpy as np
@@ -12,6 +13,7 @@ val_dir = os.path.join(cache_dir, "valid.txt")
 
 
 def tokenize(tokenizer, num_proc, dataset):
+
     if tokenizer == "llama": # sentencepiece BPE
         enc = LlamaTokenizer.from_pretrained("huggyllama/llama-7b")
         eos_tokens = enc(
@@ -28,7 +30,17 @@ def tokenize(tokenizer, num_proc, dataset):
             ids = ids + eos_tokens
             out = {'ids': ids, 'len': len(ids)}
             return out
-
+    elif tokenizer == "gpt2":
+        enc = tiktoken.get_encoding("gpt2")
+        def tokenize_process(example):
+            ids = enc.encode_ordinary(
+                example["text"]
+            )  # encode_ordinary ignores any special tokens
+            ids.append(
+                enc.eot_token
+            )
+            out = {"ids": ids, 'len': len(ids)}
+            return out
     else:
         raise NotImplementedError
 

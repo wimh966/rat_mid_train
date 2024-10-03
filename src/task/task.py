@@ -42,10 +42,7 @@ class BaseTask(nn.Module):
         **kwargs,  # device and dtype
     ):
         super().__init__()
-        """This class is allowed to grab attributes directly off a constructed dataset and model object"""
         self.model_config = model_config
-        print(metric_registry)
-        print(metric_registry.keys())
         self.loss = util_config.instantiate(
             metric_registry, loss, partial=True
         )  # just a function here without any invokation
@@ -59,26 +56,29 @@ class BaseTask(nn.Module):
         self.backbone = util_config.instantiate(
             backbone_registry, self.model_config.backbone, **kwargs
         )
-        self.head = util_config.instantiate(head_registry, self.model_config.head, **kwargs)
+        self.head = util_config.instantiate(
+            head_registry, self.model_config.head, **kwargs
+        )
 
     @property
     def nparams(
         self,
     ):
-        return self.embedding.nparams + self.backbone.nparams + self.head.nparams
+        return self.embedding.nparams
+        # + self.backbone.nparams + self.head.nparams
 
-    @property
     def nflops(
         self,
     ):
-        return self.embedding.nflops + self.backbone.nflops + self.head.nflops
+        return self.embedding.nflops() + self.backbone.nflops() + self.head.nflops()
 
+    # TODO: only tested cross_entropy
     def get_loss(self, prediction=None, labels=None):
         return self.loss(prediction, labels)
 
     # TODO: support get_metrics
 
-    def forward(self, input, labels=None, **kwargs):
+    def forward(self, inputs, **kwargs):
         pass
 
     @staticmethod
@@ -86,9 +86,20 @@ class BaseTask(nn.Module):
         embedding_name = model_config.embedding._name_
         backbone_name = model_config.backbone._name_
         head_name = model_config.head._name_
-        return f"task{task_config._name_}" + embedding_name + embedding_registry.get(embedding_name).get_ckpt_name(model_config.embedding) \
-            + "-" + backbone_name + backbone_registry.get(backbone_name).get_ckpt_name(model_config.backbone) \
-            + "-" + head_name + head_registry.get(head_name).get_ckpt_name(model_config.head)
+        return (
+            f"task{task_config._name_}"
+            + "-"
+            + embedding_name
+            + embedding_registry.get(embedding_name).get_ckpt_name(
+                model_config.embedding
+            )
+            + "-"
+            + backbone_name
+            + backbone_registry.get(backbone_name).get_ckpt_name(model_config.backbone)
+            + "-"
+            + head_name
+            + head_registry.get(head_name).get_ckpt_name(model_config.head)
+        )
 
     def print_info(
         self,
@@ -106,11 +117,12 @@ class LMTask(BaseTask):
         metric_names=[],
         **kwargs,  # might be something like device and dtype to initialize model
     ):
-        """This class is allowed to grab attributes directly off a constructed dataset and model object"""
         super().__init__(model_config, loss, metric_names, **kwargs)
         self.tie_embedding = kwargs.get("tie_embedding", False)
         if self.tie_embedding:
-            assert hasattr(self.head, "vocab_head") and hasattr(self.embedding, "vocab_embedding")
+            assert hasattr(self.head, "vocab_head") and hasattr(
+                self.embedding, "vocab_embedding"
+            )
             assert self.head.d_output == self.embedding.d_input
             self.head.vocab_head.weight = self.embedding.vocab_embedding.weight
 
@@ -139,6 +151,9 @@ class LMTask(BaseTask):
             )
         return self.embedding.nparams + self.backbone.nparams + self.head.nparams
 
+    def nflops(self, bs, seq_len):
+        return self.embedding.nflops(bs, seq_len) + self.backbone.nflops(bs, seq_len) + self.head.nflops(bs, seq_len)
+
     def step(
         self,
         input_ids: torch.LongTensor = None,
@@ -146,8 +161,6 @@ class LMTask(BaseTask):
         seq_start=0,
     ):  # TODO: constrain the shape of input_ids?
         embedding_out, kwargs = self.embedding.step(input_ids, seq_start)
-        backbone_out, states = self.backbone.step(
-            embedding_out, states=states, **kwargs
-        )
+        backbone_out, states = self.backbone.step(embedding_out, states=states, **kwargs)
         final_out = self.head(backbone_out)
         return final_out, states

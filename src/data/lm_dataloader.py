@@ -8,15 +8,12 @@ import torch.distributed as dist
 from ..utils.registry import data_registry
 
 
-bytes2datatype = {
-    1: np.uint8,
-    2: np.uint16,
-    4: np.uint32
-}
+bytes2datatype = {1: np.uint8, 2: np.uint16, 4: np.uint32}
 
-#TODO: support drop_last=False
+
+# TODO: support drop_last=False
 @data_registry.register("lm_ordered")
-class LMOrderedDataloader: # ensure that we only iterate it just once. Otherwise, I think for LM tasks, it's better to use LMRandomDataloader.
+class LMOrderedDataloader:  # ensure that we only iterate it just once. Otherwise, I think for LM tasks, it's better to use LMRandomDataloader.
     # based on samples (* seq_len = tokens)
     # ddp used as many gpu as we have here
     def __init__(
@@ -27,30 +24,42 @@ class LMOrderedDataloader: # ensure that we only iterate it just once. Otherwise
         seq_len,  # seq_len of the LM tasks
         limit_tokens=-1,
         drop_last=True,
-        **kwargs, 
+        **kwargs,
     ):
         self.tokenized_file_path = tokenized_file_path
-        self.num_bytes = num_bytes 
+        self.num_bytes = num_bytes
         self.batch_size = batch_size
         self.seq_len = seq_len
         self.drop_last = drop_last
         # split samples here
-        assert self.drop_last == True, "drop_last=True has not been implemented"
+        assert self.drop_last is True, "drop_last=True has not been implemented"
         self.gpu_id = int(os.getenv("RANK", -1))
         ngpus = dist.get_world_size() if self.gpu_id != -1 else 1
-        arr = np.memmap(self.tokenized_file_path, dtype=bytes2datatype.get(self.num_bytes), mode="r")
+        arr = np.memmap(
+            self.tokenized_file_path, dtype=bytes2datatype.get(self.num_bytes), mode="r"
+        )
         if limit_tokens == -1:
             limit_tokens = len(arr) - 1
-        global_batch_size = ngpus * self.batch_size * kwargs.get("gradient_accumulation_steps", 1)
-        limit_tokens = int(limit_tokens / global_batch_size / self.seq_len) * self.seq_len * global_batch_size
-        assert limit_tokens <= len(arr) - 1, "It's better to use LMRandomDataloader if you want to iterate datasets once more"
-        self.nsamples = limit_tokens // self.seq_len # total samples
+        global_batch_size = (
+            ngpus * self.batch_size * kwargs.get("gradient_accumulation_steps", 1)
+        )
+        limit_tokens = (
+            int(limit_tokens / global_batch_size / self.seq_len)
+            * self.seq_len
+            * global_batch_size
+        )
+        assert (
+            limit_tokens <= len(arr) - 1
+        ), "It's better to use LMRandomDataloader if you want to iterate datasets once more"
+        self.nsamples = limit_tokens // self.seq_len  # total samples
         nsamples_per_gpu = self.nsamples // ngpus
         self.start = max(self.gpu_id, 0) * nsamples_per_gpu
-        self.end = self.start + nsamples_per_gpu # [start, end)
+        self.end = self.start + nsamples_per_gpu  # [start, end)
 
-    def __len__(self, ):
-        return self.end - self.start
+    def __len__(
+        self,
+    ):
+        return (self.end - self.start) // self.batch_size
 
     def get_batch(self, offset_row):
         # get batch starting at offset_row
@@ -59,10 +68,14 @@ class LMOrderedDataloader: # ensure that we only iterate it just once. Otherwise
             dtype=bytes2datatype.get(self.num_bytes),
             mode="r",
             offset=offset_row * self.seq_len * self.num_bytes,
-            shape=(self.batch_size * self.seq_len + 1)
+            shape=(self.batch_size * self.seq_len + 1),
         )
-        x = torch.from_numpy(arr[: -1].astype(np.int64)).reshape(self.batch_size, self.seq_len)
-        y = torch.from_numpy(arr[1:].astype(np.int64)).reshape(self.batch_size, self.seq_len)
+        x = torch.from_numpy(arr[:-1].astype(np.int64)).reshape(
+            self.batch_size, self.seq_len
+        )
+        y = torch.from_numpy(arr[1:].astype(np.int64)).reshape(
+            self.batch_size, self.seq_len
+        )
         x, y = x.pin_memory().to("cuda", non_blocking=True), y.pin_memory().to(
             "cuda", non_blocking=True
         )
@@ -73,7 +86,9 @@ class LMOrderedDataloader: # ensure that we only iterate it just once. Otherwise
             self.last_iter = i
             yield self.get_batch(i)
 
-    def __iter__(self, ):
+    def __iter__(
+        self,
+    ):
         return self.get_fixlen_iter()
 
 
@@ -89,41 +104,53 @@ class LMRandomDataloader:  # Random sampling all the data, limit_tokens restrict
         limit_tokens=-1,
         drop_last=True,
         seed=0,
-        **kwargs, # gradient_accumulation_steps here, because we will drop last
+        **kwargs,  # gradient_accumulation_steps here, because we will drop last
     ):
         self.tokenized_file_path = tokenized_file_path
-        self.num_bytes = num_bytes 
+        self.num_bytes = num_bytes
         self.batch_size = batch_size
         self.seq_len = seq_len
         self.seed = seed
         self.drop_last = drop_last
         # split samples here
-        assert self.drop_last == True, "drop_last=False has not been implemented"
+        assert self.drop_last is True, "drop_last=False has not been implemented"
         self.gpu_id = int(os.getenv("RANK", -1))
         ngpus = dist.get_world_size() if self.gpu_id != -1 else 1
-        arr = np.memmap(self.tokenized_file_path, dtype=bytes2datatype.get(self.num_bytes), mode="r")
+        arr = np.memmap(
+            self.tokenized_file_path, dtype=bytes2datatype.get(self.num_bytes), mode="r"
+        )
         if limit_tokens == -1:
             limit_tokens = len(arr) - 1
-        global_batch_size = ngpus * self.batch_size * kwargs.get("gradient_accumulation_steps", 1)
-        limit_tokens = int(limit_tokens / global_batch_size / self.seq_len) * self.seq_len * global_batch_size
+        global_batch_size = (
+            ngpus * self.batch_size * kwargs.get("gradient_accumulation_steps", 1)
+        )
+        limit_tokens = (
+            int(limit_tokens / global_batch_size / self.seq_len)
+            * self.seq_len
+            * global_batch_size
+        )
         assert seq_len + 1 <= len(arr), "There should be at least one sample"
-        self.nsamples = limit_tokens // self.seq_len # total samples
+        self.nsamples = limit_tokens // self.seq_len  # total samples
         nsamples_per_gpu = self.nsamples // ngpus
         self.start = max(self.gpu_id, 0) * nsamples_per_gpu
-        self.end = self.start + nsamples_per_gpu # [start, end)
+        self.end = self.start + nsamples_per_gpu  # [start, end)
         self.gen = torch.Generator().manual_seed(self.seed + max(self.gpu_id, 0))
 
-    def __len__(self, ):
-        return self.end - self.start
+    def __len__(
+        self,
+    ):
+        return (self.end - self.start) // self.batch_size
 
-    def get_batch(self,): # number of the current sample
+    def get_batch(
+        self,
+    ):  # number of the current sample
         arr = np.memmap(
             self.tokenized_file_path,
             dtype=bytes2datatype.get(self.num_bytes),
             mode="r",
         )
         ids = torch.randint(
-            len(arr) - self.seq_len - 1, (self.batch_size, ), generator=self.gen
+            len(arr) - self.seq_len - 1, (self.batch_size,), generator=self.gen
         )
         x = torch.stack(
             [
@@ -147,5 +174,7 @@ class LMRandomDataloader:  # Random sampling all the data, limit_tokens restrict
             self.last_iter = i
             yield self.get_batch()
 
-    def __iter__(self, ):
+    def __iter__(
+        self,
+    ):
         return self.get_fixlen_iter()

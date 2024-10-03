@@ -30,7 +30,6 @@ class BaseEmbedding(nn.Module):
     def d_output(self):
         pass
 
-    @property
     def nflops(
         self,
     ):
@@ -135,7 +134,6 @@ class LMEmbedding(BaseEmbedding):
     def d_output(self):
         return self.d_model
 
-    @property
     def nflops(self, bs, seq_len):
         return 0
 

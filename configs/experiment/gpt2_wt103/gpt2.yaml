@@ -10,13 +10,21 @@ defaults:
   - _self_
 
 trainer:
-  global_batch_size: 512
+  global_batch_size: 128
   gradient_clipping: 1.0
   max_epoch: 1
+  load_checkpoint: true
+  save_checkpoint: true
+  eval_when_log: true
 
 optimization:
   lr_scheduler:
     warmup_iter: 0.1
     eta_min: ${eval:0.1 * ${optimization.optimizer.lr}}
 
+model.backbone:
+  hidden_drop: 0.1
+
+model.embedding:
+  embd_drop: 0.1
 
