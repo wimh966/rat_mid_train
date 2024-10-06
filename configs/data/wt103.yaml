@@ -6,7 +6,7 @@ vocab_size: 50304
 train:
   _name_: lm_random
   tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/wikitext-103/gpt2-train.bin"
-  batch_size: 16
+  batch_size: 32
   seq_len: ${..seq_len}
   num_bytes: ${..num_bytes}
   vocab_size: ${..vocab_size}

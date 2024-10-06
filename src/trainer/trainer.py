@@ -216,7 +216,7 @@ class Trainer:
         if type == "init":
             print("the config is {}".format(self.config))
             print("the length of train loader is {}".format(len(self.train_loader)))
-            print("the length of val laoder is {}".format(len(self.val_loader)))
+            print("the length of val loader is {}".format(len(self.val_loader)))
             print("the task is {}".format(self.task))
             # TODO: add task information (static method)
         elif type == "train":
@@ -299,13 +299,13 @@ class Trainer:
     def train(
         self,
     ):
-        if self.step >= self.max_step:
+        if self.step >= self.max_step - 1:
             return
         self.print_info("train")
         self.task_wrapper.train()
         self.optimizer.zero_grad()
         train_iterator = tqdm(
-            range(self.step, self.max_step),
+            range(self.step + 1, self.max_step),
             desc="Steps",
             disable=self.gpu_id not in [-1, 0],
         )
@@ -337,9 +337,10 @@ class Trainer:
             torch.cuda.synchronize()
             t2 = time.time()
             self.step += 1
-            if self.gpu_id in [-1, 0] and (self.step + 1) % self.log_interval == 0:
+            if (self.step + 1) % self.log_interval == 0:
                 if self.config.trainer.eval_when_log:
                     val_loss, *extra_out = self.validate()
+                    self.task_wrapper.train()
                 else:
                     val_loss = 0.0
                 self.logging_metrics.update(
@@ -351,11 +352,12 @@ class Trainer:
                         "fwd+bwd": (t2 - t0),
                     }
                 )
+                if self.gpu_id in [-1, 0]:
                 # TODO: add train metrics and val metrics here
-                (
-                    self.wandblog.record(self.logging_metrics)
-                    if self.config.wandb_use
-                    else print(self.logging_metrics)
-                )
+                    (
+                        self.wandblog.record(self.logging_metrics)
+                        if self.config.wandb_use
+                        else print(self.logging_metrics)
+                    )
 
             self.save_checkpoint(**{"resume_step": self.step})

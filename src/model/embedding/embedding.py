@@ -92,19 +92,19 @@ class LMEmbedding(BaseEmbedding):
         bs, seq = input_ids.shape
         seq_end = seq_start + seq
 
-        position_ids = (
-            torch.arange(seq_start, seq_end, dtype=torch.long, device=input_ids.device)
-            .unsqueeze(0)
-            .view(-1, seq)
-        )
         inputs_embeds = self.wte(input_ids)
         if self.pos_emb._name_ == "absolute":
+            position_ids = (
+                torch.arange(seq_start, seq_end, dtype=torch.long, device=input_ids.device)
+                .unsqueeze(0)
+                .view(-1, seq)
+            )
             position_embeds = self.wpe(position_ids)
             hidden_states = inputs_embeds + position_embeds
         else:
             hidden_states = inputs_embeds
         hidden_states = self.drop(hidden_states)
-        if self.pos_emb._name_ == "rope":
+        if self.pos_emb._name_ == "rope": # designed for attention
             rotary_seq_len = self.seq_len
             rotary_pos_emb = self.wpe(rotary_seq_len)
             rotary_pos_emb = (rotary_pos_emb,) * 2
