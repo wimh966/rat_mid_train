@@ -160,7 +160,7 @@ class LMTask(BaseTask):
         states: torch.Tensor = None,
         seq_start=0,
     ):  # TODO: constrain the shape of input_ids?
-        embedding_out, kwargs = self.embedding.step(input_ids, seq_start)
+        embedding_out, *kwargs = self.embedding.step(input_ids, seq_start)
         backbone_out, states = self.backbone.step(embedding_out, states=states, **kwargs)
         final_out = self.head(backbone_out)
         return final_out, states

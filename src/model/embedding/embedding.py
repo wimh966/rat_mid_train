@@ -111,9 +111,9 @@ class LMEmbedding(BaseEmbedding):
             q_pos_emb, k_pos_emb = rotary_pos_emb
             q_pos_emb = q_pos_emb[seq_start:seq_end, ...]
             k_pos_emb = k_pos_emb[:seq_end, ...]
-            return inputs_embeds, {"rotary_pos_emb": (q_pos_emb, k_pos_emb)}
+            return hidden_states, {"rotary_pos_emb": (q_pos_emb, k_pos_emb)}
         else:
-            return inputs_embeds
+            return hidden_states, {}
 
     def step(self, input_ids, seq_start=0):
         return self.forward(input_ids, seq_start)

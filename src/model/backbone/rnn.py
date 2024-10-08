@@ -1,33 +1,30 @@
 import torch
 import torch.nn as nn
 from typing import Tuple, Optional, Union, List
-from ..layer import layer_registry
-from ..norm import norm_registry
-from ..residual import residual_registry
+from .layer import layer_registry
+from ...utils.registry import residual_registry
+from ...utils import config as util_config
 
 
-class BasicRNNBlock(nn.Module):
-    # composed of a sequence layer + hidden layer + residual connection
+class RNNBlock(nn.Module):
+    # composed of a rnn cell or hidden layer
+    # there is no residual connection here
     def __init__(
-        self, i_layer=-1, config: dict = None, device: str = "cuda", dtype=torch.float32
+        self,
+        i_layer,
+        rnn_cell,
+        hidden_cell, # TODO: to consider layer norm here
+        residual, # TODO: support dropout
+        **kwargs 
     ):
-        self.config = config
-        self.sequence_layer = layer_registry.get(self.config.sequence_layer.name)(
-            **self.config.sequence_layer.kwargs, device=device, dtype=dtype
-        )
-        self.hidden_layer = layer_registry.get(self.config.hidden_layer.name)(
-            **self.config.sequence_layer.kwargs, device=device, dtype=dtype
-        )
-        self.residual = (
-            residual_registry.get(self.config.residual.name)(
-                i_layer,
-                self.sequence_layer.d_input,
-                self.sequence_layer.d_output,
-                **self.config.residual.kwargs
-            )
-            .to(device)
-            .to(dtype)
-        )
+        self.rnn_cell = util_config.instantiate(layer_registry, rnn_cell, **kwargs)
+        self.hidden_cell = util_config.instantiate(layer_registry, hidden_cell, **kwargs)
+        self.residual = util_config.instantiate(residual_registry, residual, **kwargs)
+
+    def forward(self, input, state: Optional[Union[Tuple[torch.Tensor, torch.Tensor], torch.Tensor]] = None):
+        seq_out, seq_hidden = self.rnn_cell(input, state)
+        hidden_out = self.hidden_cell(seq_out)
+        return hidden_out, seq_hidden
 
     def step(
         self,
@@ -61,11 +58,6 @@ class RNNModel(nn.Module):
                 for i in range(self.num_layers)
             ]
         )
-
-    def _check_args(
-        self,
-    ):
-        assert self.config.sequence_layer.name in ["gru", "lstm", "rnn"]
 
     def forward(
         self, inputs, states=None

@@ -1,15 +1,36 @@
-class RNNCellBase:
-    def __init__(
-        self,
-    ):
-        pass
+import torch.nn as nn
 
-    def default_state(self, *batch_shape, d_model):
+class RNNCellBase(nn.Module):
+
+    def __init__(
+        d_input, 
+        d_model,
+        bias=True,
+        num_chunks=1,
+        act_fn = "tanh",
+        init: dict = None,
+        **kwargs,
+    ):
         pass
 
     def forward(self, input, state):
         pass
 
+    def nflops(self, bs):
+        pass
+
+    @property
+    def nparams(
+        self,
+    ):
+        pass
+
+    @property
+    def d_state(
+        self,
+    ):
+        pass
+      
     @property
     def d_state(
         self,

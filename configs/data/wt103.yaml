@@ -1,11 +1,11 @@
 _name_: wt103
 seq_len: 512 # 1024
 num_bytes: 2
-vocab_size: 50304
+vocab_size: 32000 # 32000 non-overfitting, but the sequences are not compressed well
 # it's easy for llama tokenizer to get overfitting for wikitext-103
 train:
   _name_: lm_random
-  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/wikitext-103/gpt2-train.bin"
+  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/wikitext-103/llama-train.bin"
   batch_size: 32
   seq_len: ${..seq_len}
   num_bytes: ${..num_bytes}
@@ -14,7 +14,7 @@ train:
   seed: ${trainer.seed}
 val:
   _name_: lm_ordered
-  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/wikitext-103/gpt2-val.bin"
+  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/wikitext-103/llama-val.bin"
   batch_size: 32
   seq_len: ${..seq_len}
   num_bytes: ${..num_bytes}
