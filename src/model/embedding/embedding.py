@@ -19,6 +19,13 @@ class BaseEmbedding(nn.Module):
             initializer_range = init_config.initializer_range
             if isinstance(module, nn.Embedding):
                 module.weight.data.normal_(mean=0.0, std=initializer_range)
+        elif init_config._name_ == "torch":
+            pass
+        elif init_config._name_ == "xavier":
+            if isinstance(module, nn.Embedding):  # (vocab_size, hidden states)
+                module.weight.data.normal_(
+                    mean=0.0, std=(module.weight.data.shape[-1] ** -0.5)
+                )
         else:
             raise NotImplementedError
 
@@ -81,12 +88,13 @@ class LMEmbedding(BaseEmbedding):
                 seq_len_interpolation_factor=pos_emb.seq_len_interpolation_factor,
                 rotary_base=pos_emb.rotary_base,
             )
+        elif pos_emb._name_ == "empty":
+            pass
         else:
             raise NotImplementedError
+
         self.drop = nn.Dropout(embd_drop)
-        self.apply(
-            lambda module: self._init_weights(module=module, init_config=init)
-        )
+        self.apply(lambda module: self._init_weights(module=module, init_config=init))
 
     def forward(self, input_ids, seq_start=0):  # the position of seq_start
         bs, seq = input_ids.shape
@@ -95,16 +103,20 @@ class LMEmbedding(BaseEmbedding):
         inputs_embeds = self.wte(input_ids)
         if self.pos_emb._name_ == "absolute":
             position_ids = (
-                torch.arange(seq_start, seq_end, dtype=torch.long, device=input_ids.device)
+                torch.arange(
+                    seq_start, seq_end, dtype=torch.long, device=input_ids.device
+                )
                 .unsqueeze(0)
                 .view(-1, seq)
             )
             position_embeds = self.wpe(position_ids)
             hidden_states = inputs_embeds + position_embeds
-        else:
+        elif self.pos_emb._name_ in ["empty", "rope"]:
             hidden_states = inputs_embeds
+        else:
+            raise NotImplementedError
         hidden_states = self.drop(hidden_states)
-        if self.pos_emb._name_ == "rope": # designed for attention
+        if self.pos_emb._name_ == "rope":  # designed for attention
             rotary_seq_len = self.seq_len
             rotary_pos_emb = self.wpe(rotary_seq_len)
             rotary_pos_emb = (rotary_pos_emb,) * 2
@@ -120,11 +132,7 @@ class LMEmbedding(BaseEmbedding):
 
     @torch.no_grad()
     def _init_weights(self, module, init_config):
-        try:
-            super()._init_weights(module, init_config)
-        except NotImplementedError:
-            # define specific initialization here
-            raise NotImplementedError
+        super()._init_weights(module, init_config)
 
     @property
     def d_input(self):

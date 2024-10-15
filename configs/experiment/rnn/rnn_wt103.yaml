@@ -1,7 +1,7 @@
 # @package _global_ 
 defaults:
   - /data: wt103
-  - /model/backbone: transformer
+  - /model/backbone: torchrnn
   - /model/embedding: lm
   - /model/head: lm
   - /task: lm
@@ -20,10 +20,17 @@ trainer:
 optimization:
   lr_scheduler:
     warmup_iter: 0.1
-    eta_min: ${eval:0.1 * ${optimization.optimizer.lr}}
 
 model:
   backbone:
-    hidden_drop: 0.1
+    cell_type: rnn
+    hidden_drop: 0.0
   embedding:
     embd_drop: 0.1
+    pos_emb:
+      _name_: empty
+    init:
+      _name_: fixed
+      initializer_range: 0.02
+  head:
+    init: ${model.embedding.init}

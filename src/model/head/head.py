@@ -19,6 +19,14 @@ class BaseHead(nn.Module):
                 module.weight.data.normal_(mean=0.0, std=initializer_range)
                 if module.bias is not None:
                     module.bias.data.zero_()
+        elif init_config._name_ == "torch":
+            pass
+        elif init_config._name_ == "xavier":
+            if isinstance(module, nn.Linear):
+                # (vocab_size, hidden states)
+                module.weight.data.normal_(mean=0.0, std=(module.weight.data.shape[-1] ** -0.5))
+                if module.bias is not None:
+                    module.bias.data.zero_()
         else:
             raise NotImplementedError
 
@@ -70,11 +78,7 @@ class LMHead(BaseHead):
 
     @torch.no_grad()
     def _init_weights(self, module, init_config):
-        try:
-            super()._init_weights(module, init_config)
-        except NotImplementedError:
-            # define specific initialization here
-            raise NotImplementedError
+        super()._init_weights(module, init_config)
 
     def forward(self, input):
         lm_logits = self.lm_head(input)

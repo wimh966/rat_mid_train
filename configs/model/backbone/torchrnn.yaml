@@ -1,0 +1,9 @@
+_name_: torchrnn
+cell_type: rnn
+d_model: 768
+num_layers: 2
+batch_first: true
+bias: true
+hidden_drop: 0.0
+init:
+  _name_: torch

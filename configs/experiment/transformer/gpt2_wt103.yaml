@@ -1,0 +1,28 @@
+# @package _global_ 
+defaults:
+  - /data: wt103
+  - /model/backbone: transformer
+  - /model/embedding: lm
+  - /model/head: lm
+  - /task: lm
+  - /optimization/lr_scheduler: cosine
+  - /optimization/optimizer: adamw
+  - _self_
+
+trainer:
+  global_batch_size: 128
+  gradient_clipping: 1.0
+  max_epoch: 1
+  load_checkpoint: true
+  save_checkpoint: true
+  eval_when_log: true
+
+optimization:
+  lr_scheduler:
+    warmup_iter: 0.1
+
+model:
+  backbone:
+    hidden_drop: 0.1
+  embedding:
+    embd_drop: 0.1

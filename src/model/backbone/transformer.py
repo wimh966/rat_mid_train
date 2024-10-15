@@ -275,11 +275,7 @@ class TransformerBackbone(BaseBackbone):
 
     @torch.no_grad()
     def _init_weights(self, module, init_config):
-        try:
-            super()._init_weights(module, init_config)
-        except NotImplementedError:
-            # define specific initialization here
-            raise NotImplementedError
+        super()._init_weights(module, init_config)
 
     def forward(
         self,
