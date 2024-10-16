@@ -24,8 +24,7 @@ optimization:
 model:
   backbone:
     seq_cell: torchrnn
-    hidden_cell:
-      _name_: identity
+    hidden_cell: identity
     dropout: 0.1
   embedding:
     embd_drop: 0.1

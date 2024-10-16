@@ -69,21 +69,20 @@ class Attention(Base): # attention + ln + residual connection
             "device": kwargs.get("device", "cuda"),
             "dtype": kwargs.get("dtype", torch.float32),
         }
-        assert d_attn % num_q_heads == 0
         if kwargs.get("qk_conv", False):
-            self.qk_conv = nn.Conv1d(d_model, d_model, kernel_size=kwargs["kernel_size"], padding=kwargs["kernel_size"] - 1, groups=self.d_model)
+            self.qk_conv = nn.Conv1d(self.d_model, self.d_model, kernel_size=kwargs["kernel_size"], padding=kwargs["kernel_size"] - 1, groups=self.d_model)
             self.qk_conv_silu = nn.SiLU()
-            self.qk_linear = nn.Linear(d_model, (num_q_heads + num_kv_heads) * self.head_dim, bias=bias, **factory_kwargs)
-            self.v_linear = nn.Linear(d_model, num_kv_heads * self.head_dim, bias=bias, **factory_kwargs)
+            self.qk_linear = nn.Linear(self.d_model, (self.num_q_heads + self.num_kv_heads) * self.head_dim, bias=bias, **factory_kwargs)
+            self.v_linear = nn.Linear(self.d_model, self.num_kv_heads * self.head_dim, bias=bias, **factory_kwargs)
         else:
             self.qk_conv = None
-            self.qkv_linear = nn.Linear(d_model, (num_q_heads + 2 * num_kv_heads) * self.head_dim, bias=bias, **factory_kwargs)
+            self.qkv_linear = nn.Linear(self.d_model, (self.num_q_heads + 2 * self.num_kv_heads) * self.head_dim, bias=bias, **factory_kwargs)
         if kwargs.get("o_gate", False):
-            self.o_gate = nn.Linear(d_model, d_attn, bias=bias, **factory_kwargs)
+            self.o_gate = nn.Linear(self.d_model, self.d_attn, bias=bias, **factory_kwargs)
         else:
             self.o_gate = None
-        self.o_linear = nn.Linear(d_attn, d_model, bias=bias, **factory_kwargs)
-        self.ln = norm_registry[ln](d_model) # only support pre-normalization here
+        self.o_linear = nn.Linear(self.d_attn, self.d_model, bias=bias, **factory_kwargs)
+        self.ln = norm_registry[ln](self.d_model) # only support pre-normalization here
         assert residual in ["identity", "residual"] # either identity or residual
         self.dropout = nn.Dropout(attn_drop)
         self.residual = residual_registry[residual] 
