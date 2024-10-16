@@ -1,7 +1,7 @@
 # @package _global_ 
 defaults:
   - /data: wt103
-  - /model/backbone: torchrnn
+  - /model/backbone: transformer
   - /model/embedding: lm
   - /model/head: lm
   - /task: lm
@@ -23,14 +23,9 @@ optimization:
 
 model:
   backbone:
-    cell_type: rnn
-    hidden_drop: 0.0
+    seq_cell: torchrnn
+    hidden_cell:
+      _name_: identity
+    dropout: 0.1
   embedding:
     embd_drop: 0.1
-    pos_emb:
-      _name_: empty
-    init:
-      _name_: fixed
-      initializer_range: 0.02
-  head:
-    init: ${model.embedding.init}

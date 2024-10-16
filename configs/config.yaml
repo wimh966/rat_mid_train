@@ -31,3 +31,4 @@ trainer:
   dtype: float32
   global_batch_size: null
   gradient_clipping: false
+  check_gradient_norm: false

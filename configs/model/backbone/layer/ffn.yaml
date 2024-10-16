@@ -1,0 +1,9 @@
+_name_: ffn
+d_model: ${model.backbone.d_model}
+ln: ${model.backbone.ln}
+residual: ${model.backbone.residual}
+bias: ${model.backbone.bias}
+init: ${model.backbone.init}
+hidden_drop: ${model.backbone.dropout}
+d_ffn: ${eval:"4 * ${.d_model}"}
+act_fn: gelu

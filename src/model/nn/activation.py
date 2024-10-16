@@ -1,9 +1,20 @@
 import torch
+import torch.nn as nn
+import torch.nn.functional as F
 from ..op import bias_gelu_impl, bias_swiglu_impl
 from ...utils.registry import activation_registry as registry
 
 
+class SwiGLU(nn.Module):
+
+    def forward(self, x):
+        x, gate = x.chunk(2, dim=-1)
+        return F.silu(gate) * x
+
+# no _name_ here, just get function for the dict
 registry.register("tanh", torch.tanh)
 registry.register("relu", torch.relu)
-registry.register("gelu", bias_gelu_impl)
-registry.register("swiglu", bias_swiglu_impl)
+registry.register("gelu", torch.nn.GELU)
+registry.register("swiglu", SwiGLU)
+registry.register("bias_gelu", bias_gelu_impl)
+registry.register("bias_swiglu", bias_swiglu_impl)

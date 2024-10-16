@@ -117,6 +117,8 @@ class Trainer:
         for metric in self.config.task.metric_names:
             self.logging_metrics[f"train_{metric}"] = 0.0
             self.logging_metrics[f"val_{metric}"] = 0.0
+        if self.config.trainer.check_gradient_norm:
+            self.logging_metrics["gradient_norm"] = 0.0
 
         # set wandb
         if self.config.wandb_use and self.gpu_id in [-1, 0]:
@@ -331,6 +333,12 @@ class Trainer:
                 torch.nn.utils.clip_grad_norm_(
                     self.task.parameters(), self.gradient_clipping
                 )
+            if "gradient_norm" in self.logging_metrics:
+                total_norm = 0.0
+                for p in self.task.parameters():
+                    param_norm = p.grad.detach().data.norm(2)
+                    total_norm += param_norm.item() ** 2
+                    total_norm = total_norm ** 0.5
             self.optimizer.step()
             self.lr_scheduler.step()
             self.optimizer.zero_grad()
@@ -352,6 +360,8 @@ class Trainer:
                         "fwd+bwd": (t2 - t0),
                     }
                 )
+                if "gradient_norm" in self.logging_metrics:
+                    self.logging_metrics["gradient_norm"] = total_norm
                 if self.gpu_id in [-1, 0]:
                 # TODO: add train metrics and val metrics here
                     (

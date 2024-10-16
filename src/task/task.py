@@ -87,18 +87,10 @@ class BaseTask(nn.Module):
         backbone_name = model_config.backbone._name_
         head_name = model_config.head._name_
         return (
-            f"task{task_config._name_}"
-            + "-"
-            + embedding_name
-            + embedding_registry.get(embedding_name).get_ckpt_name(
-                model_config.embedding
-            )
-            + "-"
-            + backbone_name
-            + backbone_registry.get(backbone_name).get_ckpt_name(model_config.backbone)
-            + "-"
-            + head_name
-            + head_registry.get(head_name).get_ckpt_name(model_config.head)
+            f"{task_config._name_}"
+            + "-" + embedding_registry.get(embedding_name).get_ckpt_name(model_config.embedding)
+            + "-" + backbone_registry.get(backbone_name).get_ckpt_name(model_config.backbone)
+            + "-" + head_registry.get(head_name).get_ckpt_name(model_config.head)
         )
 
     def print_info(
@@ -159,8 +151,8 @@ class LMTask(BaseTask):
         input_ids: torch.LongTensor = None,
         states: torch.Tensor = None,
         seq_start=0,
-    ):  # TODO: constrain the shape of input_ids?
+    ):  # input_ids (B, 1, D)
         embedding_out, *kwargs = self.embedding.step(input_ids, seq_start)
         backbone_out, states = self.backbone.step(embedding_out, states=states, **kwargs)
-        final_out = self.head(backbone_out)
+        final_out = self.head.step(backbone_out)
         return final_out, states

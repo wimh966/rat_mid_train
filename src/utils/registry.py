@@ -35,6 +35,9 @@ class Registry(dict):
 head_registry = Registry()
 embedding_registry = Registry()
 backbone_registry = Registry()
+layer_registry = Registry()
+init_registry = Registry()
+
 task_registry = Registry()
 metric_registry = Registry()
 
@@ -56,6 +59,7 @@ def get_all_registries():
         head_registry,
         embedding_registry,
         backbone_registry,
+        layer_registry,
         task_registry,
         metric_registry,
         activation_registry,

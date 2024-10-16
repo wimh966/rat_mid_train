@@ -1,0 +1,14 @@
+_name_: attention
+d_model: ${model.backbone.d_model}
+attn_drop: ${model.backbone.dropout}
+ln: ${model.backbone.ln}
+residual: ${model.backbone.residual}
+bias: ${model.backbone.bias}
+init: ${model.backbone.init}
+d_attn: ${.d_model}
+num_q_heads: 12
+num_kv_heads: 12
+d_head: ${eval:"${.d_attn}//${.num_q_heads}"}
+qk_conv: false
+o_gate: false
+kernel_size: 4

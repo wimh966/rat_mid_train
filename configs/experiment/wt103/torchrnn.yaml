@@ -1,9 +1,9 @@
 # @package _global_ 
 defaults:
   - /data: wt103
-  - /model/backbone: transformer
+  - /model/backbone: sequence
   - /model/embedding: lm
-  - /model/head: lm
+  - /model/head: lms
   - /task: lm
   - /optimization/lr_scheduler: cosine
   - /optimization/optimizer: adamw
@@ -16,6 +16,7 @@ trainer:
   load_checkpoint: true
   save_checkpoint: true
   eval_when_log: true
+  check_gradient_norm: true
 
 optimization:
   lr_scheduler:
@@ -23,6 +24,9 @@ optimization:
 
 model:
   backbone:
-    hidden_drop: 0.1
+    dropout: 0.1
+    seq_cell: torchrnn
+    hidden_cell: identity
   embedding:
-    embd_drop: 0.1
+    pos_emb:
+      _name_: empty

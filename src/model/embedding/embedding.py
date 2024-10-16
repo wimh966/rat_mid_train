@@ -2,59 +2,11 @@ import torch
 import torch.nn as nn
 from ...utils.registry import embedding_registry
 from ..op import RotaryEmbedding
-
-
-@embedding_registry.register("base")
-class BaseEmbedding(nn.Module):
-
-    def __init__(
-        self,
-    ):
-        super().__init__()
-
-    @torch.no_grad()
-    def _init_weights(self, module, init_config):
-        """initialize the weight"""
-        if init_config._name_ == "fixed":
-            initializer_range = init_config.initializer_range
-            if isinstance(module, nn.Embedding):
-                module.weight.data.normal_(mean=0.0, std=initializer_range)
-        elif init_config._name_ == "torch":
-            pass
-        elif init_config._name_ == "xavier":
-            if isinstance(module, nn.Embedding):  # (vocab_size, hidden states)
-                module.weight.data.normal_(
-                    mean=0.0, std=(module.weight.data.shape[-1] ** -0.5)
-                )
-        else:
-            raise NotImplementedError
-
-    @property
-    def d_input(self):
-        pass
-
-    @property
-    def d_output(self):
-        pass
-
-    def nflops(
-        self,
-    ):
-        pass
-
-    @property
-    def nparams(
-        self,
-    ):
-        pass
-
-    @staticmethod
-    def get_ckpt_name(model_config):
-        return ""
+from ..base import Base
 
 
 @embedding_registry.register("lm")
-class LMEmbedding(BaseEmbedding):
+class LMEmbedding(Base):
 
     def __init__(
         self,
@@ -127,12 +79,36 @@ class LMEmbedding(BaseEmbedding):
         else:
             return hidden_states, {}
 
-    def step(self, input_ids, seq_start=0):
-        return self.forward(input_ids, seq_start)
-
-    @torch.no_grad()
-    def _init_weights(self, module, init_config):
-        super()._init_weights(module, init_config)
+    def step(self, input_ids, seq_start=0): # (B, 1, D) step: seq_first
+        bs, seq = input_ids.shape
+        seq_end = seq_start + seq # one token one time
+        assert seq == 1
+        inputs_embeds = self.wte(input_ids)
+        if self.pos_emb._name_ == "absolute":
+            position_ids = (
+                torch.arange(
+                    seq_start, seq_end, dtype=torch.long, device=input_ids.device
+                )
+                .unsqueeze(0)
+                .view(-1, seq)
+            )
+            position_embeds = self.wpe(position_ids)
+            hidden_states = inputs_embeds + position_embeds
+        elif self.pos_emb._name_ in ["empty", "rope"]:
+            hidden_states = inputs_embeds
+        else:
+            raise NotImplementedError
+        hidden_states = self.drop(hidden_states)
+        if self.pos_emb._name_ == "rope":  # designed for attention
+            rotary_seq_len = self.seq_len
+            rotary_pos_emb = self.wpe(rotary_seq_len)
+            rotary_pos_emb = (rotary_pos_emb,) * 2
+            q_pos_emb, k_pos_emb = rotary_pos_emb
+            q_pos_emb = q_pos_emb[seq_start:seq_end, ...]
+            k_pos_emb = k_pos_emb[:seq_end, ...]
+            return hidden_states, {"rotary_pos_emb": (q_pos_emb, k_pos_emb)}
+        else:
+            return hidden_states, {}
 
     @property
     def d_input(self):
@@ -159,4 +135,4 @@ class LMEmbedding(BaseEmbedding):
 
     @staticmethod
     def get_ckpt_name(model_config):
-        return f"pos{model_config.pos_emb._name_}"
+        return model_config._name_ + f"pos{model_config.pos_emb._name_}"
