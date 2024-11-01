@@ -1,8 +1,8 @@
-import transformer_engine.pytorch as te
+import torch
 from ..base import Identity
 from ...utils.registry import norm_registry as registry
 
-# no _name_ here, just get function for the dict
-registry.register("layernorm", te.LayerNorm)
-registry.register("rmsnorm", te.LayerNorm)
+# get class
+registry.register("layernorm", torch.nn.LayerNorm)
+# registry.register("rmsnorm", torch.nn.RMSNorm)
 registry.register("identity", Identity)

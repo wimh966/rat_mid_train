@@ -1,7 +1,3 @@
-defaults:
-  - _self_
-  - layer@seq_cell: attention
-  - layer@hidden_cell: ffn
 _name_: sequence
 num_layers: 12
 d_model: 768

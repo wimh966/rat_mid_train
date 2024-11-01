@@ -13,15 +13,23 @@ class Base(nn.Module):
         super().__init__()
 
     @torch.no_grad()
-    def _init_weights(self, module, init_config): # be careful. initialization of nn.Parameter needed to be defined alone
+    def _init_weights(
+        self, module, init_config
+    ):  # be careful. initialization of nn.Parameter needed to be defined alone
         """initialize the weight"""
         if isinstance(module, (nn.Linear, nn.Embedding)):
-            util_config.instantiate(init_registry, init_config, weight=module.weight, bias=module.bias)
+            init_func = util_config.instantiate(
+                init_registry, init_config, partial=True
+            )
+            init_func(
+                weight=module.weight,
+                bias=module.bias if hasattr(module, "bias") else None,
+            )
         elif isinstance(module, (nn.LayerNorm, te.LayerNorm, te.RMSNorm)):
             module.weight.data.fill_(1.0)
             module.bias.data.zero_()
         else:
-            raise NotImplementedError
+            pass
 
     @property
     def d_input(self):
@@ -56,7 +64,9 @@ class Identity(Base):
         return x
 
     @property
-    def nparams(self, ):
+    def nparams(
+        self,
+    ):
         return 0
 
     def nflops(self, *args, **kwargs):

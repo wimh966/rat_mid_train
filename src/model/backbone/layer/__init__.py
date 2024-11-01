@@ -1,5 +1,7 @@
 from .attention import Attention
 from .mlp import FFN
+from .mamba import WrapMamba2
+from .torchmamba import TorchMamba2
 from .rnn import TorchRNN
 from ...base import Identity
 from ....utils.registry import layer_registry

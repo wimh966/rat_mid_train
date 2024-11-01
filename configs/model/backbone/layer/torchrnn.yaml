@@ -5,5 +5,4 @@ bias: ${model.backbone.bias}
 rnn_drop: ${model.backbone.dropout}
 ln: ${model.backbone.ln}
 residual: ${model.backbone.residual}
-init:
-  _name_: torch
+init: ${model.backbone.init}

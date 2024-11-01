@@ -60,7 +60,6 @@ class LMTrainer(trainer.Trainer):
             ddp_loss += loss * inputs.shape[0]
             ddp_samples += inputs.shape[0]
 
-        print("The samples on rank {} is {}".format(self.gpu_id, ddp_samples))
         dist.all_reduce(ddp_loss, op=dist.ReduceOp.SUM)
         dist.all_reduce(ddp_samples, op=dist.ReduceOp.SUM)
         val_loss = (ddp_loss / ddp_samples).item()

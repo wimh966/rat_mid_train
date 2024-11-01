@@ -1,0 +1,66 @@
+from mamba_ssm import Mamba2
+import math
+import torch
+from ....utils.registry import layer_registry
+from ...base import Base
+
+
+
+@layer_registry.register("mamba2")
+class WrapMamba2(Mamba2, Base):  # attention + ln + residual connection
+
+    def __init__(
+        self,
+        d_model,
+        d_state=128,
+        d_conv=4,   
+        expand=2,
+        init=None,
+        **kwargs,
+    ):
+        factory_kwargs = {
+            "device": kwargs.get("device", "cuda"),
+            "dtype": kwargs.get("dtype", torch.float32),
+        }
+        super().__init__(d_model=d_model, d_state=d_state, d_conv=d_conv, expand=expand, **factory_kwargs)
+        # do init on its own
+        # self.apply(lambda module: self._init_weights(module=module, init_config=init))
+
+    def forward(self, hidden_states, return_state=False, **kwargs): # TODO: deal with return_state == True, get the state
+        return super().forward(hidden_states), None
+
+    def step(
+        self, hidden_states, state=None, **kwargs
+    ):  # TODO: the state is not justified here. There are some bugs.
+        conv_state = state[0]
+        ssm_state = state[1]
+        output, conv_state, ssm_state = super().step(hidden_states, conv_state, ssm_state)
+        return output, torch.stack(conv_state, ssm_state)
+
+    def nflops(self, bs, seq_len): #TODO: check here, in fact. I'm not very sure
+        num_chunks = math.ceil(seq_len, self.chunk_size)
+        d_in_proj = 2 * self.d_inner + 2 * self.ngroups * self.d_state + self.nheads
+        proj_flops = 2 * bs * seq_len * self.d_model * d_in_proj + 2 * bs * seq_len * self.d_inner * self.d_model
+        cross_flops = 2 * bs * (
+            num_chunks * (self.chunk_size * self.chunk_size * (self.d_state + self.d_inner)) + # intra chunks
+            num_chunks * (self.d_inner * self.chunk_size * self.d_state * 2) # inter chunks
+        )
+        return cross_flops + proj_flops
+
+    @property
+    def nparams(
+        self,
+    ):
+        return sum([w.numel() for w in self.parameters()])
+
+    @staticmethod
+    def get_ckpt_name(model_config):
+        return (
+            model_config._name_
+            + "d"
+            + f"{model_config.d_model}"
+            + "s"
+            + f"{model_config.d_state}"
+            + "e"
+            + f"{model_config.expand}"
+        )

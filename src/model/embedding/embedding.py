@@ -1,7 +1,7 @@
 import torch
 import torch.nn as nn
 from ...utils.registry import embedding_registry
-from ..op import RotaryEmbedding
+# from ..op import RotaryEmbedding
 from ..base import Base
 
 

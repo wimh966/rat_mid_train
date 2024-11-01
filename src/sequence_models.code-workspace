@@ -11,6 +11,12 @@
 		},
 		{
 			"path": "../../../lm-evaluation-harness-new"
+		},
+		{
+			"path": "../../mamba"
 		}
-	]
+	],
+	"settings": {
+		"flake8.args": ["--max-line-length=120"]
+	}
 }

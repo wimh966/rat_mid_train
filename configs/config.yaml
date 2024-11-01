@@ -1,6 +1,6 @@
 defaults:
   - _self_
-  - experiment: gpt2_refinedweb/gpt2
+  - experiment: wt103/torchmamba2
 
 base_dir: ../../exp
 wandb:

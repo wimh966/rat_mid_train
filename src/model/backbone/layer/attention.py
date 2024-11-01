@@ -1,9 +1,9 @@
 import torch.nn as nn
 import torch
 from typing import Tuple
-from flash_attn import flash_attn_func, flash_attn_with_kvcache
+from flash_attn import flash_attn_func
 from ....utils.registry import layer_registry, norm_registry, residual_registry
-from ...op import apply_rotary_pos_emb
+# from ...op import apply_rotary_pos_emb
 from ...base import Base
 
 
@@ -26,24 +26,33 @@ class InferenceParams:
         self.batch_size_offset = 0
         self.sequence_len_offset = 0
         self.state = torch.empty(
-            (self.num_layers, self.num_states, self.max_batch_size, self.max_sequence_length, num_heads, head_dim),
+            (
+                self.num_layers,
+                self.num_states,
+                self.max_batch_size,
+                self.max_sequence_length,
+                num_heads,
+                head_dim,
+            ),
             device=kwargs.get("device", "cuda"),
             dtype=kwargs.get("dtype", torch.float32),
         )
 
     def dump(self, new_state: Tuple[torch.Tensor, torch.Tensor] = None):
-        B, T, *dim = new_state[0,0].shape
+        B, T, *dim = new_state[0, 0].shape
         batch_start = self.batch_size_offset
         batch_end = batch_start + B
         assert batch_end <= self.max_batch_size
         sequence_start = self.sequence_len_offset
         sequence_end = sequence_start + T
         assert sequence_end <= self.max_sequence_length
-        self.state[:, :, batch_start:batch_end, sequence_start:sequence_end, ...] = new_state
+        self.state[:, :, batch_start:batch_end, sequence_start:sequence_end, ...] = (
+            new_state
+        )
 
 
 @layer_registry.register("attention")
-class Attention(Base): # attention + ln + residual connection
+class Attention(Base):  # attention + ln + residual connection
 
     def __init__(
         self,
@@ -55,7 +64,7 @@ class Attention(Base): # attention + ln + residual connection
         ln="identity",
         residual="identity",
         attn_drop=0.0,
-        init: dict=None,
+        init: dict = None,
         **kwargs,
     ):
         super().__init__()
@@ -70,41 +79,66 @@ class Attention(Base): # attention + ln + residual connection
             "dtype": kwargs.get("dtype", torch.float32),
         }
         if kwargs.get("qk_conv", False):
-            self.qk_conv = nn.Conv1d(self.d_model, self.d_model, kernel_size=kwargs["kernel_size"], padding=kwargs["kernel_size"] - 1, groups=self.d_model)
+            self.qk_conv = nn.Conv1d(
+                self.d_model,
+                self.d_model,
+                kernel_size=kwargs["kernel_size"],
+                padding=kwargs["kernel_size"] - 1,
+                groups=self.d_model,
+            )
             self.qk_conv_silu = nn.SiLU()
-            self.qk_linear = nn.Linear(self.d_model, (self.num_q_heads + self.num_kv_heads) * self.head_dim, bias=bias, **factory_kwargs)
-            self.v_linear = nn.Linear(self.d_model, self.num_kv_heads * self.head_dim, bias=bias, **factory_kwargs)
+            self.qk_linear = nn.Linear(
+                self.d_model,
+                (self.num_q_heads + self.num_kv_heads) * self.head_dim,
+                bias=bias,
+                **factory_kwargs,
+            )
+            self.v_linear = nn.Linear(
+                self.d_model,
+                self.num_kv_heads * self.head_dim,
+                bias=bias,
+                **factory_kwargs,
+            )
         else:
             self.qk_conv = None
-            self.qkv_linear = nn.Linear(self.d_model, (self.num_q_heads + 2 * self.num_kv_heads) * self.head_dim, bias=bias, **factory_kwargs)
+            self.qkv_linear = nn.Linear(
+                self.d_model,
+                (self.num_q_heads + 2 * self.num_kv_heads) * self.head_dim,
+                bias=bias,
+                **factory_kwargs,
+            )
         if kwargs.get("o_gate", False):
-            self.o_gate = nn.Linear(self.d_model, self.d_attn, bias=bias, **factory_kwargs)
+            self.o_gate = nn.Linear(
+                self.d_model, self.d_attn, bias=bias, **factory_kwargs
+            )
         else:
             self.o_gate = None
-        self.o_linear = nn.Linear(self.d_attn, self.d_model, bias=bias, **factory_kwargs)
-        self.ln = norm_registry[ln](self.d_model) # only support pre-normalization here
-        assert residual in ["identity", "residual"] # either identity or residual
-        self.dropout = nn.Dropout(attn_drop)
-        self.residual = residual_registry[residual] 
-        self.apply(
-            lambda module: self._init_weights(module=module, init_config=init)
+        self.o_linear = nn.Linear(
+            self.d_attn, self.d_model, bias=bias, **factory_kwargs
         )
-    
+        self.ln = norm_registry[ln](self.d_model)  # only support pre-normalization here
+        assert residual in ["identity", "residual"]  # either identity or residual
+        self.dropout = nn.Dropout(attn_drop)
+        self.residual = residual_registry[residual]()
+        self.apply(lambda module: self._init_weights(module=module, init_config=init))
+
     def forward(
         self,
         hidden_states,
         return_state=False,
         **kwargs,
-    ): # return necessary state
+    ):  # return necessary state
         hidden_states = hidden_states.contiguous()
         bs, seq_len, _ = hidden_states.shape
         shortcut = hidden_states
         ln_out = self.ln(shortcut)
         if self.qk_conv is not None:
-            qk_conv_out = self.qk_conv(ln_out.transpose(-1, -2))[...,: seq_len].transpose(-1, -2)
+            qk_conv_out = self.qk_conv(ln_out.transpose(-1, -2))[
+                ..., :seq_len
+            ].transpose(-1, -2)
             qk_out = self.qk_linear(self.qk_conv_silu(qk_conv_out))
-            q_out = qk_out[..., :(self.num_q_heads * self.head_dim)]
-            k_out = qk_out[..., (self.num_q_heads * self.head_dim):]
+            q_out = qk_out[..., : (self.num_q_heads * self.head_dim)]
+            k_out = qk_out[..., (self.num_q_heads * self.head_dim) :]
             v_out = self.v_linear(ln_out)
         else:
             qkv_out = self.qkv_linear(ln_out)
@@ -114,7 +148,10 @@ class Attention(Base): # attention + ln + residual connection
         q_out = q_out.reshape(bs, seq_len, self.num_q_heads, self.head_dim)
         k_out = k_out.reshape(bs, seq_len, self.num_kv_heads, self.head_dim)
         v_out = v_out.reshape(bs, seq_len, self.num_kv_heads, self.head_dim)
-        kv_state = torch.stack([k_out.clone().detach(), v_out.clone().detach()]) # (num_of_states, B, L, kv_heads, head_dim)
+        if return_state:
+            kv_state = torch.stack(
+                [k_out.clone().detach(), v_out.clone().detach()]
+            )  # (num_of_states, B, L, kv_heads, head_dim)
         # apply rotary embedding
         rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
         if rotary_pos_emb is not None:
@@ -133,16 +170,20 @@ class Attention(Base): # attention + ln + residual connection
 
         return hidden_states, kv_state if return_state else None
 
-    def step(self, hidden_states, state=None, **kwargs): # return the state of the current step
+    def step(
+        self, hidden_states, state=None, **kwargs
+    ):  # return the state of the current step [num_states, B, 1, ...]
         hidden_states = hidden_states.contiguous()
         bs, seq_len, _ = hidden_states.shape
         shortcut = hidden_states
         ln_out = self.ln(hidden_states)
         if self.qk_conv is not None:
-            qk_conv_out = self.qk_conv(ln_out.transpose(-1, -2))[...,: seq_len].transpose(-1, -2)
+            qk_conv_out = self.qk_conv(ln_out.transpose(-1, -2))[
+                ..., :seq_len
+            ].transpose(-1, -2)
             qk_out = self.qk_linear(self.qk_conv_silu(qk_conv_out))
-            q_out = qk_out[..., :(self.num_q_heads * self.head_dim)]
-            k_out = qk_out[..., (self.num_q_heads * self.head_dim):]
+            q_out = qk_out[..., : (self.num_q_heads * self.head_dim)]
+            k_out = qk_out[..., (self.num_q_heads * self.head_dim) :]
             v_out = self.v_linear(ln_out)
         else:
             qkv_out = self.qkv_linear(ln_out)
@@ -154,7 +195,9 @@ class Attention(Base): # attention + ln + residual connection
         k_out = k_out.reshape(bs, seq_len, self.num_kv_heads, self.head_dim)
         v_out = v_out.reshape(bs, seq_len, self.num_kv_heads, self.head_dim)
         # let position embedding deal with the right p
-        new_state = torch.stack([k_out.clone().detach(), v_out.clone().detach()]) # (num_of_states, B, L, kv_heads, head_dim)
+        new_state = torch.stack(
+            [k_out.clone().detach(), v_out.clone().detach()]
+        )  # (num_of_states, B, L, kv_heads, head_dim)
         if state is not None:
             k_out = torch.cat([state[0], k_out], dim=1)
             v_out = torch.cat([state[1], v_out], dim=1)
@@ -206,7 +249,10 @@ class Attention(Base): # attention + ln + residual connection
     def get_ckpt_name(model_config):
         return (
             model_config._name_
-            + "a" + f"{model_config.d_attn}" \
-            + "nq" + f"{model_config.num_q_heads}"
-            + "nkv" + f"{model_config.num_kv_heads}"
-            )
+            + "a"
+            + f"{model_config.d_attn}"
+            + "nq"
+            + f"{model_config.num_q_heads}"
+            + "nkv"
+            + f"{model_config.num_kv_heads}"
+        )

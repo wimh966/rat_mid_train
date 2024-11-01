@@ -2,8 +2,10 @@
 defaults:
   - /data: wt103
   - /model/backbone: sequence
+  - /model/backbone/layer@model.backbone.seq_cell: torchrnn
+  - /model/backbone/layer@model.backbone.hidden_cell: identity
   - /model/embedding: lm
-  - /model/head: lms
+  - /model/head: lm
   - /task: lm
   - /optimization/lr_scheduler: cosine
   - /optimization/optimizer: adamw
@@ -20,13 +22,14 @@ trainer:
 
 optimization:
   lr_scheduler:
-    warmup_iter: 0.1
+    warmup_iter: 0.02
 
 model:
   backbone:
     dropout: 0.1
-    seq_cell: torchrnn
-    hidden_cell: identity
+    seq_cell:
+      init:
+        _name_: torch
   embedding:
     pos_emb:
       _name_: empty

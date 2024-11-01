@@ -1,0 +1,6 @@
+_name_: mamba2
+d_model: ${model.backbone.d_model}
+d_state: 128
+d_conv: 4
+expand: 2
+init: ${model.backbone.init}

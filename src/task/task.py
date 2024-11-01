@@ -14,9 +14,7 @@ from ..utils.registry import (
     embedding_registry,
     metric_registry,
 )
-from ..model.embedding.embedding import BaseEmbedding
-from ..model.backbone.basebackbone import BaseBackbone
-from ..model.head.head import BaseHead
+from ..model.base import Base
 
 
 @task_registry.register("base")
@@ -30,9 +28,9 @@ class BaseTask(nn.Module):
     - (optional) decoder module that interfaces with dataset (targets) and model
     """
 
-    embedding: BaseEmbedding
-    head: BaseHead
-    backbone: BaseBackbone
+    embedding: Base
+    head: Base
+    backbone: Base
 
     def __init__(
         self,

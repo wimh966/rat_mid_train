@@ -216,6 +216,7 @@ class Trainer:
         if self.gpu_id not in [-1, 0]:
             return
         if type == "init":
+            print("the model size is {:.2f}M".format(sum([w.numel() for w in self.task.parameters()]) / 10 ** 6))
             print("the config is {}".format(self.config))
             print("the length of train loader is {}".format(len(self.train_loader)))
             print("the length of val loader is {}".format(len(self.val_loader)))
