@@ -28,6 +28,8 @@ model:
     num_layers: 24
     d_model: 768
     dropout: 0.1
+    init:
+      _name_: torch
   embedding:
     embd_drop: 0.1
     pos_emb:

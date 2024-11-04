@@ -3,4 +3,6 @@ d_model: ${model.backbone.d_model}
 d_state: 128
 d_conv: 4
 expand: 2
+bias: false
+conv_bias: true
 init: ${model.backbone.init}

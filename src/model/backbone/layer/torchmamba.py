@@ -11,7 +11,7 @@ from ....utils import config as util_config
 from ...base import Base
 
 
-def segsum(x: torch.Tensor): # produce sum in the manner (]
+def segsum(x: torch.Tensor):  # produce sum in the manner (]
     T = x.shape[-1]
     x = repeat(x, "... t -> ... t e", e=T)
     mask = torch.tril(torch.ones(T, T, dtype=torch.bool, device=x.device), diagonal=-1)
@@ -33,8 +33,8 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         expand=2,
         d_head=64,
         bias=True,
-        A_range = (1, 16), 
-        dt_range=(0.0001, 0.1),
+        A_range=(1, 16),
+        dt_range=(0.001, 0.1),
         chunk_size=256,
         init=None,
         conv_init=None,
@@ -56,19 +56,24 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         self.num_head = self.d_inner // self.d_head
         self.init = init
         self.conv_init = conv_init
-        # conv, no conv bias here to simplify things
-        self.conv_weight = torch.nn.Parameter(torch.empty(self.d_inner + 2 * self.d_state, self.d_conv, **factory_kwargs))
-        self.act = torch.nn.SiLU()
+        # in_proj first
         in_proj = self.d_inner * 2 + 2 * self.d_state + self.num_head
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
-        # dt_bias to adjust the range
+        # conv, no conv bias here to simplify things
+        conv_proj = self.d_inner + 2 * self.d_state
+        self.conv_weight = torch.nn.Parameter(torch.empty(conv_proj, self.d_conv, **factory_kwargs))
+        # bias here can allow it learn faster
+        self.conv_bias = torch.nn.Parameter(torch.empty(conv_proj, **factory_kwargs))
+        init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
+        init_func(self.conv_weight, None)
+        self.act = torch.nn.SiLU()
+        # dt_bias to adjust the range and dA
         self.prepare_dt_bias(dt_range, **factory_kwargs)
-        self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
-        # prepare A
         log_A = torch.log(torch.empty(self.num_head, **factory_kwargs).uniform_(*A_range))
         self.log_A = nn.Parameter(log_A)
+        # outputs
+        self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
         self.norm = RMSNormGated(self.d_inner, eps=1e-5, norm_before_gate=False, **factory_kwargs)
-        # output proj
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias)
         self.apply(lambda module: self._init_weights(module, init))
 
@@ -76,7 +81,7 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         super()._init_weights(module, init_config)
         # depth-wise conv
         init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-        init_func(self.conv_weight, None)
+        init_func(self.conv_weight, self.conv_bias)
         # dA has been processed
 
     def prepare_dt_bias(self, dt_range, **factory_kwargs):
@@ -100,9 +105,7 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         zxBCdt = self.in_proj(hidden_states)
         z, xBC, dt = torch.split(zxBCdt, [self.d_inner, self.d_inner + 2 * self.d_state, self.num_head], dim=-1) # (b l h)
         conv_state = xBC[:, -self.d_conv + 1:,:] if return_state else None
-        print(xBC.shape, self.conv_weight.shape)
-        print(xBC.stride(0), xBC.stride(2))
-        xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
+        xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))] # head format
         shortcut = x
@@ -122,7 +125,6 @@ class TorchMamba2(Base):  # attention + ln + residual connection
             dA_segsum_intra = torch.exp(segsum(dA))
             dA_cumsum = torch.cumsum(dA, dim=-1) # (b a c l)
             # intra-chunk
-            print(C.shape, B.shape, dA_segsum_intra.shape)
             attn_map = torch.einsum("baclh,bacth,baclt->baclt", C, B, dA_segsum_intra) # (b, a, c, l, t)
             intra_out = torch.einsum("baclt,bacth -> baclh", attn_map, x)
             # inter-chunk
@@ -131,7 +133,7 @@ class TorchMamba2(Base):  # attention + ln + residual connection
             state_intra = F.pad(state_intra, (0, 0, 0, 0, 1, 0)) 
             dA_segsum_inter = segsum(F.pad(dA_cumsum[..., -1], (1, 0)))
             all_state = torch.einsum("bazc,bachp->bazhp", torch.exp(dA_segsum_inter), state_intra)
-            state = all_state[:, :, :-1] # (b a z h p)
+            state = all_state[:, :, :-1]  # (b a z h p)
             final_state = all_state[:, :, -1]
             inter_out = torch.einsum("baclh,bacl,bachp -> baclp", C, torch.exp(dA_cumsum), state)
             out = intra_out + inter_out
@@ -155,7 +157,7 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         conv_input = torch.cat([conv_state, xBC], dim=-2)
         conv_state = conv_input[:, 1:]
 
-        xBC = torch.torch.einsum("bwh,hw->bh", conv_input, self.conv_weight).unsqueeze(-2)
+        xBC = (torch.torch.einsum("bwh,hw->bh", conv_input, self.conv_weight) + self.conv_bias).unsqueeze(-2)
         xBC = self.act(xBC)
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))] # head format
