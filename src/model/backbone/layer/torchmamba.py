@@ -64,8 +64,9 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         self.conv_weight = torch.nn.Parameter(torch.empty(conv_proj, self.d_conv, **factory_kwargs))
         # bias here can allow it learn faster
         self.conv_bias = torch.nn.Parameter(torch.empty(conv_proj, **factory_kwargs))
+        # depth-wise conv
         init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-        init_func(self.conv_weight, None)
+        init_func(self.conv_weight, self.conv_bias)
         self.act = torch.nn.SiLU()
         # dt_bias to adjust the range and dA
         self.prepare_dt_bias(dt_range, **factory_kwargs)
@@ -73,15 +74,12 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         self.log_A = nn.Parameter(log_A)
         # outputs
         self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
-        self.norm = RMSNormGated(self.d_inner, eps=1e-5, norm_before_gate=False, **factory_kwargs)
-        self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias)
-        self.apply(lambda module: self._init_weights(module, init))
+        self.norm = RMSNormGated(self.d_inner, eps=1e-5, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
+        self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
+        # self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
-        # depth-wise conv
-        init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-        init_func(self.conv_weight, self.conv_bias)
         # dA has been processed
 
     def prepare_dt_bias(self, dt_range, **factory_kwargs):
@@ -168,7 +166,7 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         # dA and x
         dA = dt * (-torch.exp(self.log_A).unsqueeze(-1))   # (b a l)
         x = x * dt.unsqueeze(-1) # (b a l h)
-        new_state = dA.unsqueeze(-1) * ssm_state + torch.einsum("balh,balp->bahp", B, x)
+        new_state = torch.exp(dA.unsqueeze(-1)) * ssm_state + torch.einsum("balh,balp->bahp", B, x)
         out = torch.einsum("balh,bahp->balp", C, new_state)
         out = rearrange(out + shortcut * self.D.unsqueeze(-1).unsqueeze(-1), "b a l h -> b l (a h)")
         out = self.norm(out, z)

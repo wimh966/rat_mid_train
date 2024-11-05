@@ -1,0 +1,12 @@
+_name_: torchmambasimple
+d_model: ${model.backbone.d_model}
+d_state: 128
+d_softmax: 64
+d_conv: 4
+expand: 2
+d_head: 64
+bias: false
+chunk_size: 256
+init: ${model.backbone.init}
+conv_init:
+  _name_: torch_uniform

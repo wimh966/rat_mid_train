@@ -3,8 +3,20 @@ import torch
 from typing import Tuple
 from flash_attn import flash_attn_func
 from ....utils.registry import layer_registry, norm_registry, residual_registry
-# from ...op import apply_rotary_pos_emb
 from ...base import Base
+
+
+def rotate_half(x):
+    """Rotates half the hidden dims of the input."""
+    x1 = x[..., : x.shape[-1] // 2]
+    x2 = x[..., x.shape[-1] // 2 :]
+    return torch.cat((-x2, x1), dim=-1)
+
+
+def apply_rotary_pos_emb(q, k, q_pos_emb, k_pos_emb): # cos and sin has been taken out based on the position ids
+    q_embed = (q * q_pos_emb[0]) + (rotate_half(q) * q_pos_emb[1])
+    k_embed = (k * k_pos_emb[0]) + (rotate_half(k) * k_pos_emb[1])
+    return q_embed, k_embed
 
 
 class InferenceParams:

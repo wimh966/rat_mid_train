@@ -6,7 +6,5 @@ embd_drop: ${model.backbone.dropout}
 init: ${model.backbone.init}
 pos_emb:
   _name_: rope
-  kv_channels: ${oc.select:model.backbone.seq_cell.d_head,null}
-  rotary_interleaved: false
-  seq_len_interpolation_factor: null
-  rotary_base: 10000
+  k_channel: ${oc.select:model.backbone.seq_cell.k_channel,null}
+  base: 10000

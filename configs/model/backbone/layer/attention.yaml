@@ -8,7 +8,7 @@ init: ${model.backbone.init}
 d_attn: ${.d_model}
 num_q_heads: 12
 num_kv_heads: 12
-d_head: ${eval:"${.d_attn}//${.num_q_heads}"}
+k_channel: ${eval:"${.d_attn}//${.num_q_heads}"}
 qk_conv: false
 o_gate: false
 kernel_size: 4

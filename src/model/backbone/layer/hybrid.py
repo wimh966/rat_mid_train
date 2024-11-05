@@ -1,193 +1,265 @@
-from mamba_ssm import Mamba2
-from mamba_ssm.ops.triton.ssd_bmm import _bmm_chunk_fwd, _bmm_chunk_bwd
-from mamba_ssm.ops.triton.layernorm_gated import RMSNorm as RMSNormGated, LayerNorm
-from mamba_ssm.ops.triton.ssd_combined import mamba_chunk_scan_combined
-from mamba_ssm.ops.triton.ssd_combined import mamba_split_conv1d_scan_combined
-
-from einops import rearrange, repeat
-import torch.nn.functional as F
+from mamba_ssm.ops.triton.layernorm_gated import RMSNorm as RMSNormGated
 from causal_conv1d import causal_conv1d_fn
 import math
 import torch
+from typing import Tuple
 import torch.nn as nn
-from ....utils.registry import layer_registry
+import torch.nn.functional as F
+from einops import rearrange, repeat
+from ....utils.registry import layer_registry, init_registry
+from ....utils import config as util_config
 from ...base import Base
 
 
-class Hybrid(nn.Module):
-
-    def __init__(
-        self,
-        d_model,
-        d_head=128,
-        d_state=64,
-        d_conv=4,
-        conv_init=None,
-        expand=2,
-        block_size=256,
-        **kwargs,
-    ):
-        factory_kwargs = {
-            "device": kwargs.get("device", "cuda"),
-            "dtype": kwargs.get("dtype", torch.float32),
-        }
-        super().__init__()
-        self.d_model = d_model
-        self.d_state = d_state
-        self.d_conv = d_conv
-        self.conv_init = conv_init # act for conv is swish
-        self.expand = expand
-        self.d_inner = self.expand * self.d_model
-        self.d_head = d_head
-        assert self.d_inner % self.d_head == 0
-        self.nheads = self.d_inner // self.d_head
-        self.block_size = block_size
-
-        # parametrization of the A matrix
-        A_init_range=(1, 16),
-        dt_min=0.001,
-        dt_max=0.1,
-        dt_init_floor=1e-4,
-        self.dt_limit=(0.0, float("inf")),
-        # Initialize log dt bias
-        dt = torch.exp(
-            torch.rand(self.nheads, **factory_kwargs) * (math.log(dt_max) - math.log(dt_min))
-            + math.log(dt_min)
-        )
-        dt = torch.clamp(dt, min=dt_init_floor)
-        # Inverse of softplus: https://github.com/pytorch/pytorch/issues/72759
-        inv_dt = dt + torch.log(-torch.expm1(-dt))
-        self.dt_bias = nn.Parameter(inv_dt)
-        # Just to be explicit. Without this we already don't put wd on dt_bias because of the check
-        # name.endswith("bias") in param_grouping.py
-        self.dt_bias._no_weight_decay = True
-
-        # A parameter
-        assert A_init_range[0] > 0 and A_init_range[1] >= A_init_range[0]
-        A = torch.empty(self.nheads, dtype=torch.float32, device=factory_kwargs["device"]).uniform_(*A_init_range)
-        A_log = torch.log(A).to(dtype=factory_kwargs["dtype"])
-        self.A_log = nn.Parameter(A_log)
-        # self.register_buffer("A_log", torch.zeros(self.nheads, dtype=torch.float32, device=device), persistent=True)
-        self.A_log._no_weight_decay = True
+def segsum(x: torch.Tensor):  # produce sum in the manner (]
+    T = x.shape[-1]
+    x = repeat(x, "... t -> ... t e", e=T)
+    mask = torch.tril(torch.ones(T, T, dtype=torch.bool, device=x.device), diagonal=-1)
+    x = x.masked_fill(~mask, 0)
+    x_segsum = torch.cumsum(x, dim=-2)
+    mask = torch.tril(torch.ones(T, T, dtype=torch.bool, device=x.device), diagonal=0)
+    x_segsum = x_segsum.masked_fill(~mask, -torch.inf)
+    return x_segsum
 
 
-        # Order: [z, x, B, C, dt] 
-        d_in_proj = 2 * self.d_inner + 2 * self.d_state + self.nheads
-        self.in_proj = nn.Linear(self.d_model, d_in_proj, bias=False, **factory_kwargs)
-        conv_dim = self.d_inner + 2 * self.d_state
-        self.conv1d = nn.Conv1d(
-            in_channels=conv_dim,
-            out_channels=conv_dim,
-            bias=False,
-            kernel_size=d_conv,
-            groups=conv_dim,
-            padding=d_conv - 1,
-            **factory_kwargs,
-        )
-        if self.conv_init is not None:
-            nn.init.uniform_(self.conv1d.weight, -self.conv_init, self.conv_init)
-        # D "skip" parameter
-        self.D = nn.Parameter(torch.ones(self.nheads, device=factory_kwargs["device"]))
-        self.D._no_weight_decay = True
-        self.norm = RMSNormGated(self.d_inner, eps=1e-5, norm_before_gate=False, **factory_kwargs)
-        self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=False, **factory_kwargs)
-
-    def forward(self, u): # 
-        """
-        u: (B, L, D)
-        Returns: same shape as u
-        """
-        batch, seqlen, dim = u.shape
-
-        zxbcdt = self.in_proj(u)  # (B, L, d_in_proj)
-        A = -torch.exp(self.A_log)  # (nheads) or (d_inner, d_state)
-        dt_limit_kwargs = {} if self.dt_limit == (0.0, float("inf")) else dict(dt_limit=self.dt_limit)
-
-        z, xBC, dt = torch.split(
-            zxbcdt, [self.d_inner, self.d_inner, self.d_inner + 2 * self.d_state, self.nheads], dim=-1
-        )
-        dt = F.softplus(dt + self.dt_bias)  # (B, L, nheads)
-
-        xBC = causal_conv1d_fn(
-            x=xBC.transpose(1, 2),
-            weight=rearrange(self.conv1d.weight, "d 1 w -> d w"),
-            bias=self.conv1d.bias,
-            activation="swish",
-        ).transpose(1, 2)
-
-        num_blocks = math.ceil(seqlen, self.block_size)
-        pad_length = num_blocks * self.block_size - seqlen
-
-        # Split into 3 main branches: X, B, C
-        # These correspond to V, K, Q respectively in the SSM/attention duality
-        x, B, C = torch.split(xBC, [self.d_inner,  self.d_state, self.d_state], dim=-1)
-        x = rearrange(x, "b l (h p) -> b h l p", p=self.d_head)
-        x_block = rearrange(torch.nn.functional.pad(x, (0, 0, 0, 0, 0, pad_length)), "b h (nb bl) p -> b h nb bl p", p=self.d_head, bl=self.block_size) # num_heads, d_head
-        # T^2
-        B_block = rearrange(torch.nn.functional.pad(B, (0, 0, 0, pad_length), "b (nb bl) n -> b nb bl n", bl=self.block_size))
-        C_block = rearrange(torch.nn.functional.pad(C, (0, 0, 0, pad_length), "b (nb bl) n -> b nb bl n", bl=self.block_size))
-        BC_out = torch.einsum("bcln,bcln->bcll", B_block, C_block) # (b, num_blocks, block_size, block_size)
-        dA_cumsum = None  #(num_block, head, block_size, block_size)
-        # TODO: causal masking dA_cumsum
-        dABCx_out = torch.einsum("bchtl,bchlp->bchtp", dA_cumsum * BC_out, x_block) # (b, num_blocks, head, block_size, d_inner)
-        # relation
-        block_keys = dABCx_out[..., -1, :] # (batch, num_blocks, head, d_inner)
-        score = torch.einsum("bhqlp,bchp->bhqcl", x_block, block_keys) # (batch, head, num_blocks, block_size, num_blocks, d_head)
-        mask = torch.triu(torch.ones(num_blocks, num_blocks), diagonal=1)[..., None]
-        score = score * (1 - mask)
-        diagonal_score = torch.einsum("bhqlp,bqhlp->bhql", x, dABCx_out)
-        # TODO: add them together
-        score = torch.softmax(score)
-        # Multiply "gate" branch and apply extra normalization layer
-        y = self.norm(y, z)
-        out = self.out_proj(y)
-        return out
-        
-
-        
+def rotate_half(x):
+    """Rotates half the hidden dims of the input."""
+    x1 = x[..., : x.shape[-1] // 2]
+    x2 = x[..., x.shape[-1] // 2 :]
+    return torch.cat((-x2, x1), dim=-1)
 
 
-@layer_registry.register("hybrid")
-class WrapMamba2(Base):  # attention + ln + residual connection
+def apply_rotary_pos_emb(q, k, q_pos_emb, k_pos_emb): # cos and sin has been taken out based on the position ids
+    q_embed = (q * q_pos_emb[0]) + (rotate_half(q) * q_pos_emb[1])
+    k_embed = (k * k_pos_emb[0]) + (rotate_half(k) * k_pos_emb[1])
+    return q_embed, k_embed
 
+
+@layer_registry.register("torchmambasimple")
+class TorchMambaSimple(Base):  # attention + ln + residual connection
+    # TODO: seq_len here divives block_size and chunk_size without remainder
     def __init__(
         self,
         d_model,
         d_state=128,
-        d_conv=4,   
+        d_softmax=64,
+        d_conv=4,
         expand=2,
+        d_head=64,
+        bias=True,
+        chunk_size=256,
+        chunk_per_block=1,
         init=None,
+        conv_init=None,
         **kwargs,
     ):
+        super().__init__()
         factory_kwargs = {
             "device": kwargs.get("device", "cuda"),
             "dtype": kwargs.get("dtype", torch.float32),
         }
-        super().__init__(d_model=d_model, d_state=d_state, d_conv=d_conv, expand=expand, **factory_kwargs)
-        
-        # do init on its own
-        # self.apply(lambda module: self._init_weights(module=module, init_config=init))
+        self.d_model = d_model
+        self.d_state = d_state
+        self.d_head = d_head
+        self.d_softmax = d_softmax # q, k dimension
+        self.d_inner = d_model * expand
+        self.d_conv = d_conv
+        self.chunk_size = chunk_size
+        self.chunk_per_block = chunk_per_block
+        self.block_size = self.chunk_size * self.chunk_per_block
+        self.bias = bias
+        assert self.d_inner % self.d_head == 0
+        self.num_head = self.d_inner // self.d_head
+        self.init = init
+        self.conv_init = conv_init
+        # in_proj first
+        in_proj = self.d_inner * 2 + 2 * self.d_state + self.d_softmax + self.num_head * self.d_softmax
+        self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
+        # conv and bias
+        conv_proj = self.d_inner + 2 * self.d_state + self.d_softmax + self.num_head * self.d_softmax
+        self.conv_weight = torch.nn.Parameter(torch.empty(conv_proj, self.d_conv, **factory_kwargs))
+        self.conv_bias = torch.nn.Parameter(torch.empty(conv_proj, **factory_kwargs))
 
-    def forward(self, hidden_states, return_state=False, **kwargs): # TODO: deal with return_state == True, get the state
-        return super().forward(hidden_states), None
+        self.act = torch.nn.SiLU()
+        # outputs
+        self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
+        self.norm = RMSNormGated(self.d_inner, eps=1e-5, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
+        self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
+        self.apply(lambda module: self._init_weights(module, init))
 
-    def step(
-        self, hidden_states, state=None, **kwargs
-    ):  # TODO: the state is not justified here. There are some bugs.
+    def _init_weights(self, module, init_config):
+        super()._init_weights(module, init_config)
+        # depth-wise conv
+        init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
+        init_func(self.conv_weight, self.conv_bias)
+
+    def forward_block_chunk(self, x, C, B, f_score, g_score, **kwargs):
+        seq_len = x.shape[-2]
+        x = x * f_score[-1].unsqueeze(-1) # (b a l h)
+        score = torch.log(f_score[0])
+        num_block = seq_len / self.block_size
+        self_state = torch.einsum("balh,balh,balp", C, B, x)
+        x, B, C = [rearrange(m, "b a (k l) h -> b a k l h", k=num_block) for m in (x, B, C)]
+        score = rearrange(score, "b a (k l) -> b a k l", k=num_block)
+        score_segsum_intra = torch.exp(segsum(score))
+        score_cumsum = torch.cumsum(score, dim=-1) # (b a k l)
+        # intra-block
+        attn_map = torch.einsum("baklh,bakth,bakclt->baklt", C, B, score_segsum_intra) # (b, a, c, l, t)
+        intra_out = torch.einsum("baklt,bakth -> baklh", attn_map, x)
+        # inter-block
+        score_segsum_chunkend = score_cumsum[..., -1:] - torch.cumsum(score, dim=-1)  # (b a k l)
+        final_state = torch.einsum("baklh,bakl,baklp -> bakhp", B, torch.exp(score_segsum_chunkend), x) # (b a c h p)
+
+        block_state = torch.einsum("balh, balk, bakhp->balp", C, g_score[..., :-2], final_state)
+        out = rearrange(intra_out, "b a k l p -> b a (k l) p")
+        out = out * (g_score[0] / f_score[0]).unsqueeze(-1) - self_state * (g_score[0] / f_score[0] + g_score[1] / f_score[1]).unsqueeze(-1)
+        out = out + block_state
+        return out, final_state
+
+    def forward_per_block(self, x, C, B, f_score, g_score): # (b a l k + 2)
+        seq_len = x.shape[-2]
+        x = x * f_score[-1].unsqueeze(-1) # (b a l h)
+        score = torch.log(f_score[0]) # (b a l)
+        num_block = seq_len / self.block_size
+        num_chunk = self.chunk_per_block
+
+        self_state = torch.einsum("balh,balh,balp->balp", C, B, x)
+        # padding and chunking here
+        x, B, C = [rearrange(m, "b a (k c l) h -> b a k c l h", c=num_chunk, k=num_block) for m in (x, B, C)]
+        score = rearrange(score, "b a (k c l) -> b a k c l", c=num_chunk, k=num_block)
+        score_segsum_intra = torch.exp(segsum(score))
+        score_cumsum = torch.cumsum(score, dim=-1) # (b a c l)
+        # intra-chunk
+        attn_map = torch.einsum("bakclh,bakcth,bakclt->bakclt", C, B, score_segsum_intra) # (b, a, c, l, t)
+        intra_out = torch.einsum("bakclt,bakcth -> bakclh", attn_map, x)
+        # inter-chunk
+        score_segsum_chunkend = score_cumsum[..., -1:] - torch.cumsum(score, dim=-1)  # (b a k c l)
+        state_intra = torch.einsum("bakclh,bakcl,bakclp -> bakchp", B, torch.exp(score_segsum_chunkend), x) # (b a c h p)
+        state_intra = F.pad(state_intra, (0, 0, 0, 0, 1, 0)) 
+        score_segsum_inter = segsum(F.pad(score_cumsum[..., -1], (1, 0)))
+        all_state = torch.einsum("bakzc,bakchp->bakzhp", torch.exp(score_segsum_inter), state_intra)
+        state = all_state[:,:, :, :-1]  # (b a k z h p)
+        final_state = all_state[:, :, :, -1]
+        inter_out = torch.einsum("bakclh,bakcl,bakchp -> bakclp", C, torch.exp(score_cumsum), state)
+        out = intra_out + inter_out
+        out = rearrange(out, "b a k c l p -> b a (k c l) p")
+
+        block_state = torch.einsum("balh, balk, bakhp->balp", C, g_score[..., :-2], final_state)
+        out = out * (g_score[0] / f_score[0]).unsqueeze(-1) - self_state * (g_score[0] / f_score[0] + g_score[1] / f_score[1]).unsqueeze(-1)
+        out = out + block_state
+        return out, final_state
+
+    def get_score(self, q, k, return_state=False): # TODO: enter positional encoding here
+        q = q / torch.sqrt(q.shape[-1])
+        seq_len = k.shape[-2]
+        self_score = torch.einsum("balh,balh->bal", q, k)
+        k_shift = torch.roll(k, shifts=1, dims=-2)
+        pre_score = torch.einsum("balh,balh->bal", q, k_shift)
+        pre_score[..., ::num_block] = -torch.inf
+        num_block = seq_len / self.block_size
+        k_state = k[..., -1:, :] if return_state else None
+        k = rearrange("b a (k l) h -> b a k l h", k=num_block)
+        k_state = torch.cat([k_state, k[..., -1, :]], dim=-2) if return_state else None
+
+        block_score = torch.einsum("balh,bakh->balk", q, k[..., -1, :])
+        mask = torch.tril(torch.ones(num_block, num_block, dtype=torch.bool, device=block_score.device), diagonal=-1)
+        mask = repeat(mask, "... k -> ... e k", e=self.block_size)
+        mask = rearrange(mask, "a b c -> (a b) c")
+        block_score.masked_fill_(~mask, -torch.inf) # (balk)
+        f_score = torch.softmax(torch.stack(pre_score, self_score), dim=-1, dtype=torch.float32).to(q.dtype) # 
+        g_score = torch.softmax(
+            torch.cat([block_score, pre_score.unsqueeze(-1), self_score.unsqueeze(-1)], dim=-1),
+            dim=-1, dtype=torch.float32).to(q.dtype)
+        return f_score, g_score, k_state 
+
+    def get_score_step(self, q, k, k_state, seq_pos):
+        q = q / torch.sqrt(q.shape[-1])
+        self_score = torch.einsum("balh,balh->bal", q, k)
+        pre_score = torch.einsum("balh,balh->bal", q, k_state[..., 0, :])
+        if seq_pos % self.block_size == 0:
+            pre_score[..., 0] = -torch.inf
+        block_score = torch.einsum("balh,bakh->balk", q, k[..., 1:, :])
+        k_state[..., 0, :] = k
+        if (seq_pos + 1) % self.block_size == 0:
+            k_state = torch.cat([k_state, k], dim=-2)
+        f_score = torch.softmax(torch.stack(pre_score, self_score), dim=-1, dtype=torch.float32).to(q.dtype) # 
+        g_score = torch.softmax(
+            torch.cat([block_score, pre_score.unsqueeze(-1), self_score.unsqueeze(-1)], dim=-1),
+            dim=-1, dtype=torch.float32).to(q.dtype)
+        return f_score, g_score, k_state 
+
+    def forward(self, hidden_states, return_state=False, **kwargs):
+        seq_len = hidden_states[-2]
+        assert seq_len % self.block_size == 0
+        zxBCqk = self.in_proj(hidden_states)
+        z, xBCqk = torch.split(zxBCqk, [self.d_inner, self.d_inner + 2 * self.d_state + self.d_softmax + self.num_head * self.d_softmax], dim=-1) # (b l h)
+        conv_state = xBCqk[:, -self.d_conv + 1:,:] if return_state else None
+        xBCqk = causal_conv1d_fn(xBCqk.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
+        x, B, C, q, k = torch.split(xBCqk, [self.d_inner, self.d_state, self.d_state, self.num_head * self.d_softmax, self.d_softmax], dim=-1)
+        x, B, C, q, k = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C, q, k), (self.num_head, 1, 1, self.num_head, 1))] # head format
+        # TODO: return state
+        shortcut = x
+        rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
+        if rotary_pos_emb is not None:
+            assert isinstance(rotary_pos_emb, Tuple)
+            q_pos_emb, k_pos_emb = rotary_pos_emb
+            q = apply_rotary_pos_emb(q, q_pos_emb)
+            k = apply_rotary_pos_emb(k, k_pos_emb)
+
+        f_score, g_score, k_state = self.get_score(q, k, return_state=return_state) # 
+        if self.block_size == self.chunk_size:
+            out, final_state = self.forward_block_chunk(x, C, B, f_score, g_score)
+        else:
+            out, final_state = self.forward_per_block(x, C, B, f_score, g_score)  # b a l p, b a k h p 
+        # residual connection rmsnorm+gating, output_proj
+        out = rearrange(out + shortcut * self.D.unsqueeze(-1).unsqueeze(-1), "b a l h -> b l (a h)")
+        out = self.norm(out, z)
+        return self.out_proj(out), (conv_state, k_state, final_state) if return_state else None
+
+    def step(self, hidden_states, seq_pos, state=None, **kwargs):
         conv_state = state[0]
-        ssm_state = state[1]
-        output, conv_state, ssm_state = super().step(hidden_states, conv_state, ssm_state)
-        return output, torch.stack(conv_state, ssm_state)
+        k_state = state[1]
+        ssm_state = state[2]
+        seq_len = hidden_states[-2]
+        assert seq_len % self.block_size == 0
+        zxBCqk = self.in_proj(hidden_states)
+        z, xBCqk = torch.split(zxBCqk, [self.d_inner, self.d_inner + 2 * self.d_state + self.d_softmax + self.num_head * self.d_softmax], dim=-1) # (b l h)
+        conv_state = xBCqk[:, -self.d_conv + 1:,:]
+        xBCqk = causal_conv1d_fn(xBCqk.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
+        x, B, C, q, k = torch.split(xBCqk, [self.d_inner, self.d_state, self.d_state, self.num_head * self.d_softmax, self.d_softmax], dim=-1)
+        x, B, C, q, k = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C, q, k), (self.num_head, 1, 1, self.num_head, 1))] # head format
+        # TODO: return state
+        shortcut = x
+        rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
+        if rotary_pos_emb is not None:
+            assert isinstance(rotary_pos_emb, Tuple)
+            q_pos_emb, k_pos_emb = rotary_pos_emb
+            q = apply_rotary_pos_emb(q, q_pos_emb)
+            k = apply_rotary_pos_emb(k, k_pos_emb)
+
+        f_score, g_score, k_state = self.get_score_step(q, k, k_state, seq_pos) # 
+        self_state = torch.einsum("balh,balp->bahp", B, x)
+        new_state = f_score[0].unsqueeze(-1) * ssm_state[..., -1, :] + self_state * f_score[1].unsqueeze(-1)
+        out = torch.einsum("balk,bakhp -> balhp", g_score, torch.cat([ssm_state[..., :-1, :], self_state], dim=-2))
+        out = torch.einsum("balh,balhp->balp", C, out)
+        out = rearrange(out + shortcut * self.D.unsqueeze(-1).unsqueeze(-1), "b a l h -> b l (a h)")
+        out = self.norm(out, z)
+
+        ssm_state[..., -1, :] = new_state
+        if (seq_pos + 1) % self.block_size == 0:
+            ssm_state = torch.cat([ssm_state, torch.zeros_like(ssm_state[..., -1, :])], dim=-2)
+        return self.out_proj(out), (conv_state, k_state, ssm_state)
 
     def nflops(self, bs, seq_len): #TODO: check here, in fact. I'm not very sure
         num_chunks = math.ceil(seq_len, self.chunk_size)
-        d_in_proj = 2 * self.d_inner + 2 * self.ngroups * self.d_state + self.nheads
-        proj_flops = 2 * bs * seq_len * self.d_model * d_in_proj + 2 * bs * seq_len * self.d_inner * self.d_model
-        cross_flops = 2 * bs * (
+        d_in_proj = 2 * self.d_inner + 2 * self.d_state + self.num_head # zxbcdt
+        proj_flops = 2 * bs * seq_len * self.d_model * d_in_proj + 2 * bs * seq_len * self.d_inner * self.d_model # input + output
+        ssd_flops = 2 * bs * (
             num_chunks * (self.chunk_size * self.chunk_size * (self.d_state + self.d_inner)) + # intra chunks
-            num_chunks * (self.d_inner * self.chunk_size * self.d_state * 2) # inter chunks
+            num_chunks * (self.d_inner * self.chunk_size * self.d_state * 2) + # inter chunks
+            num_chunks * num_chunks * self.d_state * self.d_inner # decay chunk
         )
-        return cross_flops + proj_flops
+        return ssd_flops + proj_flops
 
     @property
     def nparams(
@@ -206,3 +278,5 @@ class WrapMamba2(Base):  # attention + ln + residual connection
             + "e"
             + f"{model_config.expand}"
         )
+
+

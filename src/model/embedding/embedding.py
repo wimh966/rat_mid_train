@@ -1,8 +1,45 @@
 import torch
 import torch.nn as nn
 from ...utils.registry import embedding_registry
-# from ..op import RotaryEmbedding
 from ..base import Base
+
+
+class RotaryEmbedding(nn.Module):
+
+    def __init__(self, dim, max_position_embeddings=2048, base=10000, device=None):
+        super().__init__()
+
+        self.dim = dim
+        self.max_position_embeddings = max_position_embeddings
+        self.base = base
+        inv_freq = 1.0 / (self.base ** (torch.arange(0, self.dim, 2).float().to(device) / self.dim))
+        self.register_buffer("inv_freq", inv_freq, persistent=False)
+
+        # Build here to make `torch.jit.trace` work.
+        self._set_cos_sin_cache(
+            seq_len=max_position_embeddings, device=self.inv_freq.device, dtype=torch.get_default_dtype()
+        )
+
+    def _set_cos_sin_cache(self, seq_len, device, dtype):
+        self.max_seq_len_cached = seq_len
+        t = torch.arange(self.max_seq_len_cached, device=device, dtype=self.inv_freq.dtype)
+
+        freqs = torch.einsum("i,j->ij", t, self.inv_freq)
+        # Different from paper, but it uses a different permutation in order to obtain the same calculation
+        emb = torch.cat((freqs, freqs), dim=-1) # (b a l h)
+        self.register_buffer("cos_cached", emb.cos()[None, None, :, :].to(dtype), persistent=False)
+        self.register_buffer("sin_cached", emb.sin()[None, None, :, :].to(dtype), persistent=False)
+
+    def forward(self, x, seq_len=None):
+        # x: [bs, num_attention_heads, seq_len, head_size]
+        if seq_len > self.max_seq_len_cached:
+            self._set_cos_sin_cache(seq_len=seq_len, device=x.device, dtype=x.dtype)
+
+        return (
+            self.cos_cached[:, :, :seq_len, ...].to(dtype=x.dtype),
+            self.sin_cached[:, :, :seq_len, ...].to(dtype=x.dtype),
+        )
+
 
 
 @embedding_registry.register("lm")
@@ -35,10 +72,10 @@ class LMEmbedding(Base):
             self.wpe = nn.Embedding(seq_len, self.d_model)
         elif pos_emb._name_ == "rope":
             self.wpe = RotaryEmbedding(
-                kv_channels=pos_emb.kv_channels,  # defined in the config file attn_dim // num_q_heads,
-                rotary_interleaved=pos_emb.rotary_interleaved,
-                seq_len_interpolation_factor=pos_emb.seq_len_interpolation_factor,
-                rotary_base=pos_emb.rotary_base,
+                dim=pos_emb.k_channels,
+                max_position_embeddings=seq_len,
+                base=pos_emb.base,
+                device=kwargs.get("device", "cuda")
             )
         elif pos_emb._name_ == "empty":
             pass
@@ -69,7 +106,7 @@ class LMEmbedding(Base):
             raise NotImplementedError
         hidden_states = self.drop(hidden_states)
         if self.pos_emb._name_ == "rope":  # designed for attention
-            rotary_seq_len = self.seq_len
+            rotary_seq_len = hidden_states.shape[-2]
             rotary_pos_emb = self.wpe(rotary_seq_len)
             rotary_pos_emb = (rotary_pos_emb,) * 2
             q_pos_emb, k_pos_emb = rotary_pos_emb
