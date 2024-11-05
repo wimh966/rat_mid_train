@@ -80,6 +80,9 @@ class Hybrid(Base):  # attention + ln + residual connection
         conv_proj = self.d_inner + 2 * self.d_state + self.d_softmax + self.num_head * self.d_softmax
         self.conv_weight = torch.nn.Parameter(torch.empty(conv_proj, self.d_conv, **factory_kwargs))
         self.conv_bias = torch.nn.Parameter(torch.empty(conv_proj, **factory_kwargs))
+        # depth-wise conv
+        init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
+        init_func(self.conv_weight, self.conv_bias)
 
         self.act = torch.nn.SiLU()
         # outputs
@@ -90,9 +93,6 @@ class Hybrid(Base):  # attention + ln + residual connection
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
-        # depth-wise conv
-        init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-        init_func(self.conv_weight, self.conv_bias)
 
     def forward_block_chunk(self, x, C, B, f_score, g_score, **kwargs):
         seq_len = x.shape[-2]
@@ -171,7 +171,7 @@ class Hybrid(Base):  # attention + ln + residual connection
         g_score = torch.softmax(
             torch.cat([block_score, pre_score.unsqueeze(-1), self_score.unsqueeze(-1)], dim=-1),
             dim=-1, dtype=torch.float32).to(q.dtype)  # (bal k + 2)
-        return f_score + eps, g_score + eps, k_state
+        return f_score + eps, g_score, k_state
 
     def get_score_step(self, q, k, k_state, seq_pos):
         q = q / torch.sqrt(q.shape[-1])

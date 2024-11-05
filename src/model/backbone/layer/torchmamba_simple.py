@@ -128,7 +128,6 @@ class TorchMambaSimple(Base):  # attention + ln + residual connection
         return self.out_proj(out), (conv_state, k_state, final_state) if return_state else None
 
     def step(self, hidden_states, state=None, seq_pos=0, **kwargs):
-        shortcut = hidden_states
         conv_state = state[0] # (b l h)
         k_state = state[1]
         ssm_state = state[2]
