@@ -4,6 +4,7 @@ from .mamba import WrapMamba2
 from .torchmamba import TorchMamba2
 from .torchmamba_simple import TorchMambaSimple
 from .rnn import TorchRNN
+from .hybrid import Hybrid
 from ...base import Identity
 from ....utils.registry import layer_registry
 layer_registry.register("identity", Identity)

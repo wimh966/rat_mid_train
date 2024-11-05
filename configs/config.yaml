@@ -1,6 +1,6 @@
 defaults:
   - _self_
-  - experiment: wt103/torchmamba2
+  - experiment: wt103/hybrid
 
 base_dir: ../../exp
 wandb:

@@ -23,6 +23,7 @@ from src.utils import config as util_config
 import src.model
 from src.model.backbone.sequence import SequenceBackbone
 from src.model.backbone.layer.torchmamba import TorchMamba2
+from src.model.backbone.layer.hybrid import Hybrid
 
 
 def set_seed(seed):
@@ -36,12 +37,12 @@ def set_seed(seed):
     torch.backends.cudnn.deterministic = True
 
 
-initialize(version_base=None, config_path="../configs", job_name="test_mamba2")
+initialize(version_base=None, config_path="../configs", job_name="test_hybrid")
 
 
-@pytest.mark.parametrize("yaml_path", ["config"])
-@pytest.mark.parametrize("seq_len", [10, 256, 512, 1024])
-@pytest.mark.parametrize("d_model", [768, 1024, 512, 1536])
+# @pytest.mark.parametrize("yaml_path", ["config"])
+# @pytest.mark.parametrize("seq_len", [10, 256, 512, 1024])
+# @pytest.mark.parametrize("d_model", [768, 1024, 512, 1536])
 def test_mamba(seq_len, d_model, yaml_path):
     config = compose(config_name=yaml_path)
     config.model.backbone.d_model = d_model
@@ -89,4 +90,20 @@ def test_mamba(seq_len, d_model, yaml_path):
             assert torch.allclose(x.grad, y.grad, rtol=1e-2, atol=1e-2)
 
 
+def test_hybrid(seq_len, d_model, yaml_path):
+    config = compose(config_name=yaml_path)
+    config.model.backbone.d_model = d_model
+    config = EasyDict(
+        OmegaConf.to_container(config, resolve=True, throw_on_missing=True)
+    )
+    set_seed(0)
+    model = util_config.instantiate(backbone_registry, config.model.backbone)
+    model.to("cuda")
+    model = model.layers[0].seq_layer
+    model: Hybrid
+    input = (0.01 * torch.randn(8, seq_len, d_model)).cuda()
+    output = model(input)
+    print(output)
+
+test_hybrid(512, 768, "config.yaml")
 # test_mamba(512, 768, "config.yaml")

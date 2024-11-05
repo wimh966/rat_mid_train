@@ -1,4 +1,4 @@
-_name_: torchmambasimple
+_name_: hybrid
 d_model: ${model.backbone.d_model}
 d_state: 128
 d_softmax: 64
@@ -6,8 +6,9 @@ k_channel: ${.d_softmax}
 d_conv: 4
 expand: 2
 d_head: 64
-bias: false
+chunk_per_block: 1
 chunk_size: 256
+bias: false
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform

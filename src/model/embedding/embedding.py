@@ -30,14 +30,14 @@ class RotaryEmbedding(nn.Module):
         self.register_buffer("cos_cached", emb.cos()[None, None, :, :].to(dtype), persistent=False)
         self.register_buffer("sin_cached", emb.sin()[None, None, :, :].to(dtype), persistent=False)
 
-    def forward(self, x, seq_len=None):
+    def forward(self, seq_len, device, dtype):
         # x: [bs, num_attention_heads, seq_len, head_size]
         if seq_len > self.max_seq_len_cached:
-            self._set_cos_sin_cache(seq_len=seq_len, device=x.device, dtype=x.dtype)
+            self._set_cos_sin_cache(seq_len=seq_len, device=device, dtype=dtype)
 
         return (
-            self.cos_cached[:, :, :seq_len, ...].to(dtype=x.dtype),
-            self.sin_cached[:, :, :seq_len, ...].to(dtype=x.dtype),
+            self.cos_cached[:, :, :seq_len, ...].to(dtype=dtype),
+            self.sin_cached[:, :, :seq_len, ...].to(dtype=dtype),
         )
 
 
@@ -72,7 +72,7 @@ class LMEmbedding(Base):
             self.wpe = nn.Embedding(seq_len, self.d_model)
         elif pos_emb._name_ == "rope":
             self.wpe = RotaryEmbedding(
-                dim=pos_emb.k_channels,
+                dim=pos_emb.k_channel,
                 max_position_embeddings=seq_len,
                 base=pos_emb.base,
                 device=kwargs.get("device", "cuda")
@@ -107,12 +107,10 @@ class LMEmbedding(Base):
         hidden_states = self.drop(hidden_states)
         if self.pos_emb._name_ == "rope":  # designed for attention
             rotary_seq_len = hidden_states.shape[-2]
-            rotary_pos_emb = self.wpe(rotary_seq_len)
-            rotary_pos_emb = (rotary_pos_emb,) * 2
-            q_pos_emb, k_pos_emb = rotary_pos_emb
-            q_pos_emb = q_pos_emb[seq_start:seq_end, ...]
-            k_pos_emb = k_pos_emb[:seq_end, ...]
-            return hidden_states, {"rotary_pos_emb": (q_pos_emb, k_pos_emb)}
+            rotary_pos_emb = self.wpe(rotary_seq_len, hidden_states.device, hidden_states.dtype)
+            cos = rotary_pos_emb[0][..., seq_start: seq_end, :]
+            sin = rotary_pos_emb[1][..., seq_start: seq_end, :]
+            return hidden_states, {"rotary_pos_emb": (cos, sin)}
         else:
             return hidden_states, {}
 
@@ -141,8 +139,8 @@ class LMEmbedding(Base):
             rotary_pos_emb = self.wpe(rotary_seq_len)
             rotary_pos_emb = (rotary_pos_emb,) * 2
             q_pos_emb, k_pos_emb = rotary_pos_emb
-            q_pos_emb = q_pos_emb[seq_start:seq_end, ...]
-            k_pos_emb = k_pos_emb[:seq_end, ...]
+            q_pos_emb = q_pos_emb[:, :, seq_start:seq_end, ...]
+            k_pos_emb = k_pos_emb[:, :, seq_start:seq_end, ...]
             return hidden_states, {"rotary_pos_emb": (q_pos_emb, k_pos_emb)}
         else:
             return hidden_states, {}

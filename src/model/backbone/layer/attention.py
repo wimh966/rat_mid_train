@@ -13,9 +13,9 @@ def rotate_half(x):
     return torch.cat((-x2, x1), dim=-1)
 
 
-def apply_rotary_pos_emb(q, k, q_pos_emb, k_pos_emb): # cos and sin has been taken out based on the position ids
-    q_embed = (q * q_pos_emb[0]) + (rotate_half(q) * q_pos_emb[1])
-    k_embed = (k * k_pos_emb[0]) + (rotate_half(k) * k_pos_emb[1])
+def apply_rotary_pos_emb(q, k, cos, sin): # cos and sin has been taken out based on the position ids
+    q_embed = (q * cos) + (rotate_half(q) * sin)
+    k_embed = (k * cos) + (rotate_half(k) * sin)
     return q_embed, k_embed
 
 
@@ -160,17 +160,16 @@ class Attention(Base):  # attention + ln + residual connection
         q_out = q_out.reshape(bs, seq_len, self.num_q_heads, self.head_dim)
         k_out = k_out.reshape(bs, seq_len, self.num_kv_heads, self.head_dim)
         v_out = v_out.reshape(bs, seq_len, self.num_kv_heads, self.head_dim)
+        # apply rotary embedding
+        rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
+        if rotary_pos_emb is not None:
+            cos, sin = rotary_pos_emb
+            q_out, k_out = apply_rotary_pos_emb(q_out, k_out, cos, sin)
         if return_state:
             kv_state = torch.stack(
                 [k_out.clone().detach(), v_out.clone().detach()]
             )  # (num_of_states, B, L, kv_heads, head_dim)
-        # apply rotary embedding
-        rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
-        if rotary_pos_emb is not None:
-            assert isinstance(rotary_pos_emb, Tuple)
-            q_pos_emb, k_pos_emb = rotary_pos_emb
-            q_out = apply_rotary_pos_emb(q_out, q_pos_emb)
-            k_out = apply_rotary_pos_emb(k_out, k_pos_emb)
+
         attention_out = flash_attn_func(q_out, k_out, v_out, causal=True).reshape(
             bs, seq_len, self.d_attn
         )
@@ -206,20 +205,17 @@ class Attention(Base):  # attention + ln + residual connection
         q_out = q_out.reshape(bs, seq_len, self.num_q_heads, self.head_dim)
         k_out = k_out.reshape(bs, seq_len, self.num_kv_heads, self.head_dim)
         v_out = v_out.reshape(bs, seq_len, self.num_kv_heads, self.head_dim)
-        # let position embedding deal with the right p
+
+        rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
+        if rotary_pos_emb is not None:
+            cos, sin = rotary_pos_emb
+            q_out, k_out = apply_rotary_pos_emb(q_out, k_out, cos, sin)
         new_state = torch.stack(
             [k_out.clone().detach(), v_out.clone().detach()]
         )  # (num_of_states, B, L, kv_heads, head_dim)
         if state is not None:
             k_out = torch.cat([state[0], k_out], dim=1)
             v_out = torch.cat([state[1], v_out], dim=1)
-
-        rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
-        if rotary_pos_emb is not None:
-            assert isinstance(rotary_pos_emb, Tuple)
-            q_pos_emb, k_pos_emb = rotary_pos_emb
-            q_out = apply_rotary_pos_emb(q_out, q_pos_emb)
-            k_out = apply_rotary_pos_emb(k_out, k_pos_emb)
 
         attention_out = flash_attn_func(q_out, k_out, v_out, causal=True).reshape(
             bs, seq_len, self.d_attn
