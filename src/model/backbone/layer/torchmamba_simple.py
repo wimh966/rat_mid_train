@@ -28,14 +28,15 @@ class TorchMambaSimple(Base):  # attention + ln + residual connection
         self,
         d_model,
         d_state=128,
-        d_softmax=64,
         d_conv=4,
         expand=2,
         d_head=64,
-        bias=True,
+        bias=False,
+        conv_bias=False,
+        conv=False,
+        conv_init=None,
         chunk_size=256,
         init=None,
-        conv_init=None,
         **kwargs,
     ):
         super().__init__()
@@ -46,26 +47,29 @@ class TorchMambaSimple(Base):  # attention + ln + residual connection
         self.d_model = d_model
         self.d_state = d_state
         self.d_head = d_head
-        self.d_softmax = d_softmax # q, k dimension
         self.d_inner = d_model * expand
         self.d_conv = d_conv
         self.chunk_size = chunk_size
         self.bias = bias
+        self.conv_bias = conv_bias
+        self.conv = conv
         assert self.d_inner % self.d_head == 0
         self.num_head = self.d_inner // self.d_head
         self.init = init
-        self.conv_init = conv_init
         # in_proj first
-        in_proj = self.d_inner * 2 + 2 * self.d_state + self.d_softmax + self.num_head * self.d_softmax
+        in_proj = self.d_inner * 2 + 2 * self.d_state + self.d_head
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
         # conv and bias
-        conv_proj = self.d_inner + 2 * self.d_state + self.d_softmax + self.num_head * self.d_softmax
-        self.conv_weight = torch.nn.Parameter(torch.empty(conv_proj, self.d_conv, **factory_kwargs))
-        self.conv_bias = torch.nn.Parameter(torch.empty(conv_proj, **factory_kwargs))
-
-        # depth-wise conv
-        init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-        init_func(self.conv_weight, self.conv_bias)
+        if self.conv:
+            conv_proj = self.d_inner + 2 * self.d_state
+            self.conv_weight = torch.nn.Parameter(torch.empty(conv_proj, self.d_conv, **factory_kwargs))
+            if self.conv_bias:
+                self.conv_bias = torch.ones(conv_proj, **factory_kwargs)
+                # torch.nn.Parameter(torch.empty(conv_proj, **factory_kwargs))
+            else:
+                self.conv_bias = None
+            init_func = util_config.instantiate(init_registry, conv_init, partial=True)
+            init_func(self.conv_weight, self.conv_bias)
 
         self.act = torch.nn.SiLU()
         # outputs
@@ -78,17 +82,15 @@ class TorchMambaSimple(Base):  # attention + ln + residual connection
         super()._init_weights(module, init_config)
 
     def forward(self, hidden_states, return_state=False, chunk_wise=True, **kwargs):
-        zxBCqk = self.in_proj(hidden_states)
-        z, xBCqk = torch.split(zxBCqk, [self.d_inner, self.d_inner + 2 * self.d_state + self.d_softmax + self.num_head * self.d_softmax], dim=-1) # (b l h)
-        conv_state = xBCqk[:, -self.d_conv + 1:,:] if return_state else None
-        xBCqk = causal_conv1d_fn(xBCqk.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
-        x, B, C, q, k = torch.split(xBCqk, [self.d_inner, self.d_state, self.d_state, self.num_head * self.d_softmax, self.d_softmax], dim=-1)
-        x, B, C, q, k = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C, q, k), (self.num_head, 1, 1, self.num_head, 1))] # head format
-
+        assert return_state is False
+        zxBCq = self.in_proj(hidden_states)
+        z, xBC, q= torch.split(zxBCq, [self.d_inner, self.d_inner + 2 * self.d_state, self.d_head], dim=-1) # (b l h)
+        xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
+        x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
+        x, B, C, q = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C, q), (self.num_head, 1, 1, 1))] # head format
         shortcut = x
-        k_state = k[..., -1:, :] if return_state else None
-        k = torch.roll(k, shifts=1, dims=-2)
-        score = torch.sigmoid(torch.einsum("balh,balh->bal", q, k))
+        x_shift = torch.roll(x, shifts=1, dims=-2)
+        score = torch.sigmoid(torch.einsum("balh,balh->bal", q, x_shift))
         self_score = 1.0 - score # (b a l)
         self_score[..., 0] = 1.0
         x = x * self_score.unsqueeze(-1) # (b a l h)
@@ -125,7 +127,7 @@ class TorchMambaSimple(Base):  # attention + ln + residual connection
             # residual connection rmsnorm+gating, output_proj
         out = rearrange(out + shortcut * self.D.unsqueeze(-1).unsqueeze(-1), "b a l h -> b l (a h)")
         out = self.norm(out, z)
-        return self.out_proj(out), (conv_state, k_state, final_state) if return_state else None
+        return self.out_proj(out), None
 
     def step(self, hidden_states, state=None, seq_pos=0, **kwargs):
         conv_state = state[0] # (b l h)
