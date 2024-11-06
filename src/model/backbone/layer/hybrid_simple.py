@@ -70,6 +70,7 @@ class HybridSimple(Base):
         self.conv_init = conv_init
         self.conv = conv
         self.conv_bias = conv_bias
+
         # in_proj first
         in_proj = self.d_inner * 2 + 2 * self.d_state + 2 * self.d_head
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
@@ -82,6 +83,9 @@ class HybridSimple(Base):
                 self.conv_bias = torch.nn.Parameter(torch.empty(conv_proj, **factory_kwargs))
             else:
                 self.conv_bias = None
+            init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
+            init_func(self.conv_weight, self.conv_bias)
+
         self.act = torch.nn.SiLU()
         # outputs
         self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
@@ -91,8 +95,6 @@ class HybridSimple(Base):
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
-        init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-        init_func(self.conv_weight, self.conv_bias)
 
     def forward(self, hidden_states: torch.Tensor, return_state=False, chunk_wise=True, **kwargs):
         seq_len = hidden_states.shape[-2]

@@ -14,6 +14,7 @@ class WrapMamba2(Mamba2, Base):  # attention + ln + residual connection
         d_state=128,
         d_conv=4,
         expand=2,
+        chunk_size=256,
         bias=False,
         conv_bias=False,
         init=None,
@@ -29,6 +30,7 @@ class WrapMamba2(Mamba2, Base):  # attention + ln + residual connection
             d_conv=d_conv,
             expand=expand,
             bias=bias,
+            chunk_size=chunk_size,
             conv_bias=conv_bias,
             **factory_kwargs,
         )
@@ -85,6 +87,8 @@ class WrapMamba2(Mamba2, Base):  # attention + ln + residual connection
             + f"{model_config.d_model}"
             + "s"
             + f"{model_config.d_state}"
+            + "c"
+            + f"{model_config.chunk_size}"
             + "e"
             + f"{model_config.expand}"
         )

@@ -179,6 +179,8 @@ class TorchMambaSimple(Base):  # attention + ln + residual connection
             + f"{model_config.d_model}"
             + "s"
             + f"{model_config.d_state}"
+            + "c"
+            + f"{model_config.chunk_size}"
             + "e"
             + f"{model_config.expand}"
         )

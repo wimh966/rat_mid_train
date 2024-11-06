@@ -64,6 +64,9 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         self.conv_weight = torch.nn.Parameter(torch.empty(conv_proj, self.d_conv, **factory_kwargs))
         # bias here can allow it learn faster
         self.conv_bias = torch.nn.Parameter(torch.empty(conv_proj, **factory_kwargs))
+        init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
+        init_func(self.conv_weight, self.conv_bias)
+
         self.act = torch.nn.SiLU()
         # dt_bias to adjust the range and dA
         self.prepare_dt_bias(dt_range, **factory_kwargs)
@@ -79,9 +82,6 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         super()._init_weights(module, init_config)
         # dA has been processed
         # depth-wise conv
-        init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-        init_func(self.conv_weight, self.conv_bias)
-
 
     def prepare_dt_bias(self, dt_range, **factory_kwargs):
         # Initialize log dt bias
