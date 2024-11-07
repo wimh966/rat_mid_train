@@ -8,6 +8,7 @@ from einops import rearrange, repeat
 from ....utils.registry import layer_registry, init_registry
 from ....utils import config as util_config
 from ...base import Base
+eps = 1e-9
 
 
 def segsum(x: torch.Tensor):  # produce sum in the manner (]
@@ -88,7 +89,7 @@ class HybridSimple(Base):
 
         self.act = torch.nn.SiLU()
         # outputs
-        self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
+        # self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
         self.norm = RMSNormGated(self.d_inner, eps=1e-5, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
@@ -97,6 +98,7 @@ class HybridSimple(Base):
         super()._init_weights(module, init_config)
 
     def forward(self, hidden_states: torch.Tensor, return_state=False, chunk_wise=True, **kwargs):
+        shortcut = hidden_states
         seq_len = hidden_states.shape[-2]
         assert seq_len % self.chunk_size == 0
         num_chunk = seq_len // self.chunk_size
@@ -108,19 +110,22 @@ class HybridSimple(Base):
         xBC = xBC + 1.0
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
         x, B, C, q = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, B, C, q), (self.num_head, 1, 1, 1))] # head format
-        shortcut = rearrange(x, "b a c l h -> b a (c l) h")
-
         bq = rearrange(bq, "b l (a h) -> b a l h", a=1)
         # TODO: x: return state here
         # chunking here
-        x_shift = torch.roll(x, shifts=1, dims=-2)
-        score = torch.sigmoid(torch.einsum("baclh,baclh->bacl", q, x_shift))  # (b a c l)
-        self_score = 1.0 - score # (b a c l)
+        self_score = torch.einsum("baclh,baclh->bacl", q, x)
+        prev_score = torch.einsum("baclh,baclh->bacl", q, torch.roll(x, shifts=1, dims=-2))
+        chunk_score = F.softmax(torch.stack([prev_score, self_score], dim=-1), dim=-1, dtype=torch.float32).to(bq.dtype)
+        self_score = chunk_score[..., -1]
         self_score[..., 0] = 1.0
-
+        score = chunk_score[..., 0]
         # intra-chunk
         x = x * self_score.unsqueeze(-1) # (b a c l h)
-        score = torch.log(score)
+        if (score <= 0).any():
+            print(score)
+            print("Score contains non-positive values, which may cause NaN after applying log.")
+        else:
+            score = torch.log(score)
         score_segsum_intra = torch.exp(segsum(score))
         score_cumsum = torch.cumsum(score, dim=-1) # (b a c l)
         attn_map = torch.einsum("baclh,bacth,baclt->baclt", C, B, score_segsum_intra) # (b, a, c, l, t)
@@ -148,10 +153,10 @@ class HybridSimple(Base):
         chunk_score = F.softmax(torch.cat([inter_score, intra_score.unsqueeze(-1)], dim=-1), dim=-1, dtype=torch.float32).to(bq.dtype)
         inter_out = torch.einsum("balh, balc, bachp -> balp", rearrange(C, "b a c l h -> b a (c l) h"), chunk_score[..., :-1], state_per_chunk)
         out = inter_out + chunk_score[..., -1].unsqueeze(-1) * intra_out
-        out = rearrange(out + shortcut * self.D.unsqueeze(-1).unsqueeze(-1), "b a l h -> b l (a h)")
+        out = rearrange(out, "b a l h -> b l (a h)")
         out = self.norm(out, z)
         assert return_state is False
-        return self.out_proj(out), None
+        return shortcut + self.out_proj(out), None
 
     def step(self, hidden_states, state=None, seq_pos=0, **kwargs):
         pass
