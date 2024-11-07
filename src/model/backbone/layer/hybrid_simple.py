@@ -105,6 +105,7 @@ class HybridSimple(Base):
         z, xBC, q, bq = torch.split(zxBCqbq, [self.d_inner, self.d_inner + 2 * self.d_state, self.d_head, self.d_head], dim=-1) # (b l h)
         # TODO: state here conv_state = xBC[:, -self.d_conv + 1:,:] if return_state else None
         xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
+        xBC = xBC + 1.0
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
         x, B, C, q = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, B, C, q), (self.num_head, 1, 1, 1))] # head format
         shortcut = rearrange(x, "b a c l h -> b a (c l) h")

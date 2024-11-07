@@ -1,5 +1,6 @@
 import torch.nn as nn
 import torch
+from causal_conv1d import causal_conv1d_fn
 from typing import Tuple
 from flash_attn import flash_attn_func
 from ....utils.registry import layer_registry, norm_registry, residual_registry
@@ -64,7 +65,7 @@ class InferenceParams:
 
 
 @layer_registry.register("attention")
-class Attention(Base):  # attention + ln + residual connection
+class Attention(Base):  # use rmsnorm directly
 
     def __init__(
         self,
@@ -72,9 +73,11 @@ class Attention(Base):  # attention + ln + residual connection
         d_attn,
         num_q_heads,
         num_kv_heads,
-        bias=True,
+        qk_conv=False,
+        v_conv=False,
+        out_gating=False,
+        bias=False,
         ln="identity",
-        residual="identity",
         attn_drop=0.0,
         init: dict = None,
         **kwargs,

@@ -86,6 +86,7 @@ class TorchMambaSimple(Base):  # attention + ln + residual connection
         zxBCq = self.in_proj(hidden_states)
         z, xBC, q= torch.split(zxBCq, [self.d_inner, self.d_inner + 2 * self.d_state, self.d_head], dim=-1) # (b l h)
         xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
+        xBC = xBC + 1.0
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
         x, B, C, q = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C, q), (self.num_head, 1, 1, 1))] # head format
         shortcut = x

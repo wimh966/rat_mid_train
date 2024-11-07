@@ -8,6 +8,7 @@ def xavier(weight, bias=None, **kwargs):
     if bias is not None:
         nn.init.zeros_(bias)
 
+
 @init_registry.register()
 def uniform(weight, bias=None, **kwargs):
     r = weight.data.shape[-1] ** -0.5
