@@ -90,7 +90,7 @@ class HybridSimple(Base):
         self.act = torch.nn.SiLU()
         # outputs
         # self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
-        self.norm = RMSNormGated(self.d_inner, eps=1e-5, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
+        self.norm = RMSNormGated(self.d_model, eps=1e-5, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
@@ -99,6 +99,7 @@ class HybridSimple(Base):
 
     def forward(self, hidden_states: torch.Tensor, return_state=False, chunk_wise=True, **kwargs):
         shortcut = hidden_states
+        hidden_states = self.norm(hidden_states)
         seq_len = hidden_states.shape[-2]
         assert seq_len % self.chunk_size == 0
         num_chunk = seq_len // self.chunk_size
@@ -121,11 +122,7 @@ class HybridSimple(Base):
         score = chunk_score[..., 0]
         # intra-chunk
         x = x * self_score.unsqueeze(-1) # (b a c l h)
-        if (score <= 0).any():
-            print(score)
-            print("Score contains non-positive values, which may cause NaN after applying log.")
-        else:
-            score = torch.log(score)
+        score = torch.log(score + eps)
         score_segsum_intra = torch.exp(segsum(score))
         score_cumsum = torch.cumsum(score, dim=-1) # (b a c l)
         attn_map = torch.einsum("baclh,bacth,baclt->baclt", C, B, score_segsum_intra) # (b, a, c, l, t)
@@ -154,7 +151,7 @@ class HybridSimple(Base):
         inter_out = torch.einsum("balh, balc, bachp -> balp", rearrange(C, "b a c l h -> b a (c l) h"), chunk_score[..., :-1], state_per_chunk)
         out = inter_out + chunk_score[..., -1].unsqueeze(-1) * intra_out
         out = rearrange(out, "b a l h -> b l (a h)")
-        out = self.norm(out, z)
+        out = out * torch.sigmoid(z)
         assert return_state is False
         return shortcut + self.out_proj(out), None
 
