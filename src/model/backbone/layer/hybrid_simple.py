@@ -25,18 +25,18 @@ def segsum(x: torch.Tensor):  # produce sum in the manner (]
 def rotate_half(x):
     """Rotates half the hidden dims of the input."""
     x1 = x[..., : x.shape[-1] // 2]
-    x2 = x[..., x.shape[-1] // 2 :]
+    x2 = x[..., x.shape[-1] // 2:]
     return torch.cat((-x2, x1), dim=-1)
 
 
-def apply_rotary_pos_emb(q, k, cos, sin): # cos and sin has been taken out based on the position ids
+def apply_rotary_pos_emb(q, k, cos, sin):  # cos and sin has been taken out based on the position ids
     q_embed = (q * cos) + (rotate_half(q) * sin)
     k_embed = (k * cos) + (rotate_half(k) * sin)
     return q_embed, k_embed
 
 
 @layer_registry.register("hybridsimple")
-class HybridSimple(Base): 
+class HybridSimple(Base):
 
     def __init__(
         self,
@@ -89,8 +89,8 @@ class HybridSimple(Base):
 
         self.act = torch.nn.SiLU()
         # outputs
-        # self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
-        self.norm = RMSNormGated(self.d_model, eps=1e-5, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
+        self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
+        self.norm = RMSNormGated(self.d_inner, eps=1e-5, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
@@ -98,19 +98,21 @@ class HybridSimple(Base):
         super()._init_weights(module, init_config)
 
     def forward(self, hidden_states: torch.Tensor, return_state=False, chunk_wise=True, **kwargs):
-        shortcut = hidden_states
-        hidden_states = self.norm(hidden_states)
         seq_len = hidden_states.shape[-2]
         assert seq_len % self.chunk_size == 0
         num_chunk = seq_len // self.chunk_size
 
         zxBCqbq = self.in_proj(hidden_states)
-        z, xBC, q, bq = torch.split(zxBCqbq, [self.d_inner, self.d_inner + 2 * self.d_state, self.d_head, self.d_head], dim=-1) # (b l h)
+        z, xBC, q, bq = torch.split(zxBCqbq, [self.d_inner, self.d_inner + 2 *
+                                    self.d_state, self.d_head, self.d_head], dim=-1)  # (b l h)
         # TODO: state here conv_state = xBC[:, -self.d_conv + 1:,:] if return_state else None
-        xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
+        xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight,
+                               self.conv_bias, activation="silu").transpose(-1, -2)
         xBC = xBC + 1.0
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
-        x, B, C, q = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, B, C, q), (self.num_head, 1, 1, 1))] # head format
+        x, B, C, q = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk)
+                      for m, head in zip((x, B, C, q), (self.num_head, 1, 1, 1))]  # head format
+        shortcut = rearrange(x, "b a c l h -> b a (c l) h")
         bq = rearrange(bq, "b l (a h) -> b a l h", a=1)
         # TODO: x: return state here
         # chunking here
@@ -121,18 +123,17 @@ class HybridSimple(Base):
         self_score[..., 0] = 1.0
         score = chunk_score[..., 0]
         # intra-chunk
-        x = x * self_score.unsqueeze(-1) # (b a c l h)
+        x = x * self_score.unsqueeze(-1)  # (b a c l h)
         score = torch.log(score + eps)
         score_segsum_intra = torch.exp(segsum(score))
-        score_cumsum = torch.cumsum(score, dim=-1) # (b a c l)
-        attn_map = torch.einsum("baclh,bacth,baclt->baclt", C, B, score_segsum_intra) # (b, a, c, l, t)
+        score_cumsum = torch.cumsum(score, dim=-1)  # (b a c l)
+        attn_map = torch.einsum("baclh,bacth,baclt->baclt", C, B, score_segsum_intra)  # (b, a, c, l, t)
         intra_out = torch.einsum("baclt,bacth -> baclh", attn_map, x)
 
         # state-per-chunk
-        score_segsum_chunkend = score_cumsum[..., -1:] - torch.cumsum(score, dim=-1) # (b a c l)
-        state_per_chunk = torch.einsum("baclh,bacl,baclp -> bachp", B, torch.exp(score_segsum_chunkend), x) # (b a c h p)
-
-
+        score_segsum_chunkend = score_cumsum[..., -1:] - torch.cumsum(score, dim=-1)  # (b a c l)
+        state_per_chunk = torch.einsum(
+            "baclh,bacl,baclp -> bachp", B, torch.exp(score_segsum_chunkend), x)  # (b a c h p)
         # score
         intra_out = rearrange(intra_out, "b a c l h -> b a (c l) h")
         rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
@@ -141,31 +142,34 @@ class HybridSimple(Base):
             bq, intra_out_emb = apply_rotary_pos_emb(bq, intra_out, cos, sin)
         else:
             intra_out_emb = intra_out
-        inter_score = torch.einsum("balh, bach -> balc", bq, intra_out_emb[..., self.chunk_size -1 ::self.chunk_size , :])
+        inter_score = torch.einsum("balh, bach -> balc", bq,
+                                   intra_out_emb[..., self.chunk_size - 1::self.chunk_size, :])
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device=bq.device), diagonal=-1)
         mask = repeat(mask, "... k -> ... e k", e=self.chunk_size)
         mask = rearrange(mask, "a b c -> (a b) c")
         inter_score.masked_fill_(~mask, -torch.inf)  # (b a l c)
         intra_score = torch.einsum("balh, balh -> bal", bq, intra_out_emb)
-        chunk_score = F.softmax(torch.cat([inter_score, intra_score.unsqueeze(-1)], dim=-1), dim=-1, dtype=torch.float32).to(bq.dtype)
-        inter_out = torch.einsum("balh, balc, bachp -> balp", rearrange(C, "b a c l h -> b a (c l) h"), chunk_score[..., :-1], state_per_chunk)
+        chunk_score = F.softmax(torch.cat([inter_score, intra_score.unsqueeze(-1)],
+                                dim=-1), dim=-1, dtype=torch.float32).to(bq.dtype)
+        inter_out = torch.einsum("balh, balc, bachp -> balp", rearrange(C,
+                                 "b a c l h -> b a (c l) h"), chunk_score[..., :-1], state_per_chunk)
         out = inter_out + chunk_score[..., -1].unsqueeze(-1) * intra_out
-        out = rearrange(out, "b a l h -> b l (a h)")
-        out = out * torch.sigmoid(z)
-        assert return_state is False
-        return shortcut + self.out_proj(out), None
+        out = rearrange(out + shortcut * self.D.unsqueeze(-1).unsqueeze(-1), "b a l h -> b l (a h)")
+        out = self.norm(out, z)
+        return self.out_proj(out), None
 
     def step(self, hidden_states, state=None, seq_pos=0, **kwargs):
         pass
 
-    def nflops(self, bs, seq_len): #TODO: check here, in fact. I'm not very sure
+    def nflops(self, bs, seq_len):  # TODO: check here, in fact. I'm not very sure
         num_chunks = math.ceil(seq_len, self.chunk_size)
-        d_in_proj = 2 * self.d_inner + 2 * self.d_state + self.num_head # zxbcdt
-        proj_flops = 2 * bs * seq_len * self.d_model * d_in_proj + 2 * bs * seq_len * self.d_inner * self.d_model # input + output
+        d_in_proj = 2 * self.d_inner + 2 * self.d_state + self.num_head  # zxbcdt
+        proj_flops = 2 * bs * seq_len * self.d_model * d_in_proj + 2 * \
+            bs * seq_len * self.d_inner * self.d_model  # input + output
         ssd_flops = 2 * bs * (
-            num_chunks * (self.chunk_size * self.chunk_size * (self.d_state + self.d_inner)) + # intra chunks
-            num_chunks * (self.d_inner * self.chunk_size * self.d_state * 2) + # inter chunks
-            num_chunks * num_chunks * self.d_state * self.d_inner # decay chunk
+            num_chunks * (self.chunk_size * self.chunk_size * (self.d_state + self.d_inner)) +  # intra chunks
+            num_chunks * (self.d_inner * self.chunk_size * self.d_state * 2) +  # inter chunks
+            num_chunks * num_chunks * self.d_state * self.d_inner  # decay chunk
         )
         return ssd_flops + proj_flops
 

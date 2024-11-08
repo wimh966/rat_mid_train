@@ -1,14 +1,15 @@
 _name_: hybrid
 d_model: ${model.backbone.d_model}
-d_state: 128
-d_softmax: 64
-k_channel: ${.d_softmax}
+d_state: 16
 d_conv: 4
 expand: 2
 d_head: 64
-chunk_per_block: 1
+k_channel: ${.d_head}
 chunk_size: 256
+conv: true
+conv_bias: false
 bias: false
+score_type: attention
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform

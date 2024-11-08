@@ -4,7 +4,9 @@ d_state: 128
 d_conv: 4
 expand: 2
 d_head: 64
-bias: False
+bias: false
+conv: true
+conv_bias: false
 A_range: [1, 16]
 dt_range: [0.001, 0.1]
 chunk_size: 256

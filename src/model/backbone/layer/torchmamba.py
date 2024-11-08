@@ -1,4 +1,3 @@
-from mamba_ssm import Mamba2
 from mamba_ssm.ops.triton.layernorm_gated import RMSNorm as RMSNormGated
 from causal_conv1d import causal_conv1d_fn
 import math
@@ -32,7 +31,9 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         d_conv=4,
         expand=2,
         d_head=64,
-        bias=True,
+        bias=False,
+        conv_bias=False,
+        conv=True,
         A_range=(1, 16),
         dt_range=(0.001, 0.1),
         chunk_size=256,
@@ -52,6 +53,8 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         self.d_conv = d_conv
         self.chunk_size = chunk_size
         self.bias = bias
+        self.conv_bias = conv_bias
+        self.conv = conv
         assert self.d_inner % self.d_head == 0
         self.num_head = self.d_inner // self.d_head
         self.init = init
@@ -60,13 +63,13 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         in_proj = self.d_inner * 2 + 2 * self.d_state + self.num_head
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
         # conv, no conv bias here to simplify things
-        conv_proj = self.d_inner + 2 * self.d_state
-        self.conv_weight = torch.nn.Parameter(torch.empty(conv_proj, self.d_conv, **factory_kwargs))
-        # bias here can allow it learn faster
-        # self.conv_bias = torch.nn.Parameter(torch.empty(conv_proj, **factory_kwargs))
-        init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-        # init_func(self.conv_weight, self.conv_bias)
-
+        if self.conv:
+            conv_proj = self.d_inner + 2 * self.d_state
+            self.conv_weight = torch.nn.Parameter(torch.empty(conv_proj, self.d_conv, **factory_kwargs))
+            if self.conv_bias:
+                self.conv_bias = torch.nn.Parameter(torch.empty(conv_proj, **factory_kwargs))
+            else:
+                self.conv_bias = None
         self.act = torch.nn.SiLU()
         # dt_bias to adjust the range and dA
         self.prepare_dt_bias(dt_range, **factory_kwargs)
@@ -76,12 +79,13 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
         self.norm = RMSNormGated(self.d_inner, eps=1e-5, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
-        # self.apply(lambda module: self._init_weights(module, init))
+        self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
-        # dA has been processed
-        # depth-wise conv
+        if self.conv:
+            init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
+            init_func(self.conv_weight, self.conv_bias)
 
     def prepare_dt_bias(self, dt_range, **factory_kwargs):
         # Initialize log dt bias
@@ -104,7 +108,7 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         zxBCdt = self.in_proj(hidden_states)
         z, xBC, dt = torch.split(zxBCdt, [self.d_inner, self.d_inner + 2 * self.d_state, self.num_head], dim=-1) # (b l h)
         conv_state = xBC[:, -self.d_conv + 1:,:] if return_state else None
-        xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
+        xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
         xBC = 1.0 + xBC
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))] # head format
