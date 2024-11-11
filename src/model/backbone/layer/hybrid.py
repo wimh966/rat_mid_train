@@ -96,7 +96,7 @@ class Hybrid(Base):
             raise NotImplementedError
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
         if self.conv:
-            # xBCq
+            # xBC
             conv_proj = self.d_inner + 2 * self.d_state
             if self.score_type == "rnn":
                 conv_proj += self.num_head
@@ -146,7 +146,7 @@ class Hybrid(Base):
         xBC = xBC + 1.0
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
         x, B, C = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
-        dt = nn.functional.softplus(dt + self.dt_bias) 
+        dt = nn.functional.softplus(dt + self.dt_bias) # (b l a)
         dt = rearrange(dt, "b (c l) a -> b a c l", a=self.num_head, c=num_chunk)
         # dA and x
         dA = dt * (-torch.exp(self.log_A).unsqueeze(-1).unsqueeze(-1))
@@ -166,8 +166,6 @@ class Hybrid(Base):
                       for m, head in zip((x, B, C, q), (self.num_head, 1, 1, 1))]  # head format
         shortcut = rearrange(x, "b a c l h -> b a (c l) h")
         bq = rearrange(bq, "b l (a h) -> b a l h", a=1)
-        # TODO: x: return state here
-        # chunking here
         self_score = torch.einsum("baclh,baclh->bacl", q, x)
         prev_score = torch.einsum("baclh,baclh->bacl", q, torch.roll(x, shifts=1, dims=-2))
         chunk_score = F.softmax(torch.stack([prev_score, self_score], dim=-1), dim=-1, dtype=torch.float32).to(bq.dtype)
@@ -180,7 +178,7 @@ class Hybrid(Base):
         zxBCAbq = self.in_proj(hidden_states)
         z, xBCA, bq = torch.split(zxBCAbq, [self.d_inner, self.d_inner + 2 * self.d_state + self.num_head, self.d_head], dim=-1)  # (b l h)
         xBCA = causal_conv1d_fn(xBCA.transpose(-1, -2), self.conv_weight, self.conv_bias, activation=None).transpose(-1, -2)
-        xBC, A = torch.split(xBCA, [self.d_inner + 2 * self.d_state, self.num_head], dim=-1)
+        xBC, A = torch.split(xBCA, [self.d_inner + 2 * self.d_state, self.num_head], dim=-1)  # (b l a)
         xBC = self.act(xBC) + 1.0
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
         x, B, C = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
@@ -225,7 +223,7 @@ class Hybrid(Base):
             bq, intra_out_emb = apply_rotary_pos_emb(bq, intra_out, cos, sin)
         else:
             intra_out_emb = intra_out
-        inter_score = torch.einsum("balh, bach -> balc", bq, intra_out_emb[..., self.chunk_size - 1 :: self.chunk_size, :],)
+        inter_score = torch.einsum("balh, bach -> balc", bq, intra_out_emb[..., self.chunk_size - 1 :: self.chunk_size, :])
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device=bq.device), diagonal=-1)
         mask = repeat(mask, "... k -> ... e k", e=self.chunk_size)
         mask = rearrange(mask, "a b c -> (a b) c")
