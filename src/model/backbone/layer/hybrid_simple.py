@@ -122,15 +122,14 @@ class HybridSimple(Base):
         self_score = chunk_score[..., -1]
         self_score[..., 0] = 1.0
         score = chunk_score[..., 0]
-        # intra-chunk
+        # intra-block
         x = x * self_score.unsqueeze(-1)  # (b a c l h)
         score = torch.log(score + eps)
         score_segsum_intra = torch.exp(segsum(score))
         score_cumsum = torch.cumsum(score, dim=-1)  # (b a c l)
         attn_map = torch.einsum("baclh,bacth,baclt->baclt", C, B, score_segsum_intra)  # (b, a, c, l, t)
         intra_out = torch.einsum("baclt,bacth -> baclh", attn_map, x)
-
-        # state-per-chunk
+        # state-per-block
         score_segsum_chunkend = score_cumsum[..., -1:] - torch.cumsum(score, dim=-1)  # (b a c l)
         state_per_chunk = torch.einsum(
             "baclh,bacl,baclp -> bachp", B, torch.exp(score_segsum_chunkend), x)  # (b a c h p)

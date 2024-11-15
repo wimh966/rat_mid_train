@@ -53,6 +53,9 @@ data_registry = Registry()
 optimizer_registry = Registry()
 lr_scheduler_registry = Registry()
 
+# register instances
+draw_registry = Registry()
+
 
 def get_all_registries():
     return [

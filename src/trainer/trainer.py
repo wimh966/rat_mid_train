@@ -17,7 +17,9 @@ from ..utils.registry import (
     task_registry,
     lr_scheduler_registry,
     optimizer_registry,
+    draw_registry
 )
+from ..utils.draw import DrawData
 from ..task.task import BaseTask
 
 name2torchdtype = {
@@ -291,6 +293,19 @@ class Trainer:
             return ckpt["resume_kwargs"]
         return {}
 
+    def prepare_draw(self, ):
+        if not getattr(self.config, "draw", None):
+            return
+        for draw_name in self.config.draw.draw_list:
+            draw_registry.register(draw_name, DrawData(self.task.backbone.num_layers, self.config.draw.max_step, self.config.draw.step_gap))
+
+    def finish_draw(self, ):
+        if not getattr(self.config, "draw", None):
+            return
+        for name in draw_registry:
+            draw_registry.get(name).draw_mean_std_range(draw_shape=self.config.draw.draw_shape, save_path=os.path.join(self.config.draw.path, name, "_mean_std_range.png"))
+            draw_registry.get(name).draw_norm(draw_shape=self.config.draw.draw_shape, save_path=os.path.join(self.config.draw.path, name, "_norm.png"))
+
     def forward(
         self,
     ):
@@ -302,6 +317,9 @@ class Trainer:
     def train(
         self,
     ):
+        if getattr(self.config, "draw", None):
+            self.max_step = self.step // self.gradient_accumulation_steps
+            self.prepare_draw()
         if self.step >= self.max_step - 1:
             return
         self.print_info("train")
@@ -372,3 +390,6 @@ class Trainer:
                     )
 
             self.save_checkpoint(**{"resume_step": self.step})
+
+        if getattr(self.config, "draw", None):
+            self.finish_draw()

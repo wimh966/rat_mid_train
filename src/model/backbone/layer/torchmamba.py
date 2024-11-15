@@ -5,7 +5,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange, repeat
-from ....utils.registry import layer_registry, init_registry
+from ....utils.registry import layer_registry, init_registry, draw_registry
 from ....utils import config as util_config
 from ...base import Base
 
@@ -111,7 +111,16 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
         xBC = 1.0 + xBC
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
+        # x, B, C
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))] # head format
+
+        with torch.no_grad():
+            draw_registry.get("x").add_data(x)
+            draw_registry.get("B").add_data(B)
+            draw_registry.get("C").add_data(C)
+            draw_registry.get("dt").add_data(dt)
+            draw_registry.get("Bx").add_data(torch.einsum("balh,balp->balhp", B, x))
+
         shortcut = x
         # dt
         dt = nn.functional.softplus(dt + self.dt_bias)
@@ -148,7 +157,10 @@ class TorchMamba2(Base):  # attention + ln + residual connection
             # ssd
             attn_map = torch.einsum("balh,bath,balt -> balt", C, B, dA_segsum)
             out = torch.einsum("balt,bath -> balh", attn_map, x)
-            # residual connection rmsnorm+gating, output_proj
+
+        with torch.no_grad():
+            draw_registry.get("CABx").add_data(out)
+
         out = rearrange(out + shortcut * self.D.unsqueeze(-1).unsqueeze(-1), "b a l h -> b l (a h)")
         out = self.norm(out, z)
         return self.out_proj(out), (conv_state, final_state) if return_state else None
