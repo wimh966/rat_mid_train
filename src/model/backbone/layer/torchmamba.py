@@ -1,6 +1,7 @@
 from mamba_ssm.ops.triton.layernorm_gated import RMSNorm as RMSNormGated
 from causal_conv1d import causal_conv1d_fn
 import math
+import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -109,24 +110,27 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         z, xBC, dt = torch.split(zxBCdt, [self.d_inner, self.d_inner + 2 * self.d_state, self.num_head], dim=-1) # (b l h)
         conv_state = xBC[:, -self.d_conv + 1:,:] if return_state else None
         xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
-        xBC = 1.0 + xBC
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
-        # x, B, C
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))] # head format
-
-        with torch.no_grad():
-            draw_registry.get("x").add_data(x)
-            draw_registry.get("B").add_data(B)
-            draw_registry.get("C").add_data(C)
-            draw_registry.get("dt").add_data(dt)
-            draw_registry.get("Bx").add_data(torch.einsum("balh,balp->balhp", B, x))
-
         shortcut = x
         # dt
+        if os.getenv("draw") == "true":
+            draw_registry.get("pre_dt").add_data(dt)
+            draw_registry.get("input").add_data(hidden_states)
         dt = nn.functional.softplus(dt + self.dt_bias)
         dt = rearrange(dt, "b l a -> b a l")
         # dA and x
         dA = dt * (-torch.exp(self.log_A).unsqueeze(-1))   # (b a l)
+
+        if os.getenv("draw") == "true":
+            with torch.no_grad():
+                draw_registry.get("x").add_data(x)
+                draw_registry.get("B").add_data(B)
+                draw_registry.get("C").add_data(C)
+                draw_registry.get("dt").add_data(dt)
+                draw_registry.get("dA").add_data(torch.exp(dA))
+                draw_registry.get("Bx").add_data(torch.einsum("balh,balp->balhp", B, x))
+
         x = x * dt.unsqueeze(-1) # (b a l h)
         if chunk_wise:
             # padding and chunking here
@@ -158,8 +162,9 @@ class TorchMamba2(Base):  # attention + ln + residual connection
             attn_map = torch.einsum("balh,bath,balt -> balt", C, B, dA_segsum)
             out = torch.einsum("balt,bath -> balh", attn_map, x)
 
-        with torch.no_grad():
-            draw_registry.get("CABx").add_data(out)
+        if os.getenv("draw") == "true":
+            with torch.no_grad():
+                draw_registry.get("CABx").add_data(out)
 
         out = rearrange(out + shortcut * self.D.unsqueeze(-1).unsqueeze(-1), "b a l h -> b l (a h)")
         out = self.norm(out, z)

@@ -15,8 +15,8 @@ trainer:
   global_batch_size: 128
   gradient_clipping: 1.0
   max_epoch: 1
-  load_checkpoint: true
-  save_checkpoint: true
+  load_checkpoint: false
+  save_checkpoint: false
   eval_when_log: true
 
 optimization:
@@ -24,12 +24,12 @@ optimization:
     warmup_iter: 0.02
 
 draw:
-  max_step:
-  gradient_accumulation_step:
-  step_gap: 5
-  draw_list: [x, B, C, Bx, CABx]
+  max_step: 2000
+  step_gap: 20
+  draw_list: [x, dt, dA, B, C, Bx, CABx, input, pre_dt]
   draw_shape: [4, 3]
-  path: ${base_dir}/draw
+  figsize: [20, 15]
+  path: ${base_dir}/draw/
 
 model:
   backbone:

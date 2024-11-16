@@ -89,8 +89,7 @@ class Trainer:
         self.resume_kwargs = self.load_checkpoint()
         if self.gpu_id != -1:
             self.task_wrapper = torch.nn.parallel.DistributedDataParallel(
-                self.task, device_ids=[self.local_rank], output_device=self.local_rank
-            ) # we use self.task to show information, but task_wrapper for training and inference
+                self.task, device_ids=[self.local_rank], output_device=self.local_rank)  # we use self.task to show information, but task_wrapper for training and inference
         self.set_logging()
         self.print_info()
 
@@ -294,17 +293,14 @@ class Trainer:
         return {}
 
     def prepare_draw(self, ):
-        if not getattr(self.config, "draw", None):
-            return
+        os.environ["draw"] = "true"
         for draw_name in self.config.draw.draw_list:
             draw_registry.register(draw_name, DrawData(self.task.backbone.num_layers, self.config.draw.max_step, self.config.draw.step_gap))
 
     def finish_draw(self, ):
-        if not getattr(self.config, "draw", None):
-            return
         for name in draw_registry:
-            draw_registry.get(name).draw_mean_std_range(draw_shape=self.config.draw.draw_shape, save_path=os.path.join(self.config.draw.path, name, "_mean_std_range.png"))
-            draw_registry.get(name).draw_norm(draw_shape=self.config.draw.draw_shape, save_path=os.path.join(self.config.draw.path, name, "_norm.png"))
+            draw_registry.get(name).draw_mean_std_range(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"{name}_mean_std_range.png"))
+            # draw_registry.get(name).draw_norm(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"{name}_norm.png"))
 
     def forward(
         self,
@@ -317,9 +313,9 @@ class Trainer:
     def train(
         self,
     ):
-        if getattr(self.config, "draw", None):
-            self.max_step = self.step // self.gradient_accumulation_steps
+        if getattr(self.config, "draw", None) is not None:
             self.prepare_draw()
+            self.max_step = self.config.draw.max_step
         if self.step >= self.max_step - 1:
             return
         self.print_info("train")
@@ -340,13 +336,15 @@ class Trainer:
             torch.cuda.synchronize()
             t0 = time.time()  # TODO: Put the timing in callbacks
             train_loss = 0.0
+            os.environ["draw"] = "true"
             for micro_step in range(self.gradient_accumulation_steps):
                 inputs, labels, *extra_args = next(trainloader_iter)
                 loss = self.forward(inputs, labels)
                 loss = loss / self.gradient_accumulation_steps
                 train_loss += loss.item()
                 loss.backward()
-
+                if micro_step == 0:
+                    os.environ["draw"] = "false"
             # finish the step
             if self.gradient_clipping is not False:
                 torch.nn.utils.clip_grad_norm_(
