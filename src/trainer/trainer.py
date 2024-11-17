@@ -89,7 +89,8 @@ class Trainer:
         self.resume_kwargs = self.load_checkpoint()
         if self.gpu_id != -1:
             self.task_wrapper = torch.nn.parallel.DistributedDataParallel(
-                self.task, device_ids=[self.local_rank], output_device=self.local_rank)  # we use self.task to show information, but task_wrapper for training and inference
+                self.task, device_ids=[self.local_rank], output_device=self.local_rank,
+                find_unused_parameters=True)  # we use self.task to show information, but task_wrapper for training and inference
         self.set_logging()
         self.print_info()
 
@@ -299,7 +300,7 @@ class Trainer:
 
     def finish_draw(self, ):
         for name in draw_registry:
-            draw_registry.get(name).draw_mean_std_range(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"{name}_mean_std_range.png"))
+            draw_registry.get(name).draw_mean_std_range(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join("../../exp", self.config.draw.path, f"{name}_mean_std_range.png"))
             # draw_registry.get(name).draw_norm(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"{name}_norm.png"))
 
     def forward(

@@ -34,6 +34,8 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         d_head=64,
         bias=False,
         conv_bias=False,
+        xbc_bias_list=["x", "B", "C"],
+        xbc_bias_type="plus1", # plus1, learnable, kernel
         conv=True,
         A_range=(1, 16),
         dt_range=(0.001, 0.1),
@@ -63,6 +65,8 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         # in_proj first
         in_proj = self.d_inner * 2 + 2 * self.d_state + self.num_head
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
+        self.xbc_bias_type = xbc_bias_type
+        self.xbc_bias_list = xbc_bias_list
         # conv, no conv bias here to simplify things
         if self.conv:
             conv_proj = self.d_inner + 2 * self.d_state
@@ -78,7 +82,7 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         self.log_A = nn.Parameter(log_A)
         # outputs
         self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
-        self.norm = RMSNormGated(self.d_inner, eps=1e-5, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
+        self.norm = RMSNormGated(self.d_inner, eps=1e-9, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
@@ -109,8 +113,34 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         zxBCdt = self.in_proj(hidden_states)
         z, xBC, dt = torch.split(zxBCdt, [self.d_inner, self.d_inner + 2 * self.d_state, self.num_head], dim=-1) # (b l h)
         conv_state = xBC[:, -self.d_conv + 1:,:] if return_state else None
-        xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
-        x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
+        # xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
+        if self.xbc_bias_type == "learnable":
+            x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
+            x = causal_conv1d_fn(x.transpose(-1, -2), self.conv_weight[: self.d_inner],
+                                 self.conv_bias[: self.d_inner] if "x" in self.xbc_bias_list else None, activation="silu").transpose(-1, -2)
+            B = causal_conv1d_fn(B.transpose(-1, -2), self.conv_weight[self.d_inner: self.d_inner + self.d_state],
+                                 self.conv_bias[self.d_inner: self.d_inner + self.d_state] if "B" in self.xbc_bias_list else None, activation="silu").transpose(-1, -2)
+            C = causal_conv1d_fn(C.transpose(-1, -2), self.conv_weight[-self.d_state:],
+                                 self.conv_bias[-self.d_state:] if "C" in self.xbc_bias_list else None, activation="silu").transpose(-1, -2)
+
+        elif self.xbc_bias_type == "plus1":
+            x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
+            x = causal_conv1d_fn(x.transpose(-1, -2), self.conv_weight[: self.d_inner], None, activation="silu").transpose(-1, -2)
+            B = causal_conv1d_fn(B.transpose(-1, -2), self.conv_weight[self.d_inner: self.d_inner + self.d_state], None, activation="silu").transpose(-1, -2)
+            C = causal_conv1d_fn(C.transpose(-1, -2), self.conv_weight[-self.d_state:], None, activation="silu").transpose(-1, -2)
+            if "x" in self.xbc_bias_list:
+                x = x + 1.0
+            if "B" in self.xbc_bias_list:
+                B = B + 1.0
+            if "C" in self.xbc_bias_list:
+                C = C + 1.0
+        elif self.xbc_bias_type == "kernel":
+            xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, None).transpose(-1, -2)
+            x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
+            B = torch.nn.functional.elu(B) + 1
+            C = torch.nn.functional.elu(C) + 1
+            x = self.act(x)
+
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))] # head format
         shortcut = x
         # dt
