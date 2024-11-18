@@ -300,8 +300,11 @@ class Trainer:
 
     def finish_draw(self, ):
         for name in draw_registry:
-            draw_registry.get(name).draw_mean_std_range(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join("../../exp", self.config.draw.path, f"{name}_mean_std_range.png"))
-            # draw_registry.get(name).draw_norm(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"{name}_norm.png"))
+            draw_registry.get(name).draw_mean_std_range(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"mean_std_range_{name}.png"))
+            draw_registry.get(name).draw_dead_values(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"dead_{name}.png"))
+
+            # draw_registry.get(name).draw_norm(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"norm_{name}.png"))
+
 
     def forward(
         self,
@@ -351,12 +354,27 @@ class Trainer:
                 torch.nn.utils.clip_grad_norm_(
                     self.task.parameters(), self.gradient_clipping
                 )
-            if "gradient_norm" in self.logging_metrics:
-                total_norm = 0.0
-                for p in self.task.parameters():
-                    param_norm = p.grad.detach().data.norm(2)
-                    total_norm += param_norm.item() ** 2
-                    total_norm = total_norm ** 0.5
+            if hasattr(self.config, "draw"):
+                with torch.no_grad():
+                    from src.model.backbone.layer.torchmamba import TorchMamba2
+                    for name, module in self.task.named_modules():
+                        if isinstance(module, TorchMamba2):
+                            print(name)
+                            d_inner = module.d_inner
+                            d_state = module.d_state
+                            draw_registry.get("x_wgrad").add_data(module.in_proj.weight.grad.data[: d_inner])
+                            draw_registry.get("B_wgrad").add_data(module.in_proj.weight.grad.data[d_inner: d_inner + d_state])
+                            draw_registry.get("C_wgrad").add_data(module.in_proj.weight.grad.data[-d_state:])
+                            draw_registry.get("A_wgrad").add_data(module.log_A.grad.data)
+                            draw_registry.get("D_wgrad").add_data(module.D.grad.data)
+                            draw_registry.get("A_wgrad_head0").add_data(module.log_A.grad.data[0])
+                            draw_registry.get("D_wgrad_head0").add_data(module.D.grad.data[0])
+                            draw_registry.get("out_wgrad").add_data(module.out_proj.weight.grad.data)
+                            if self.config.model.backbone.seq_cell.xbc_bias_type == "learnable":
+                                draw_registry.get("x_bias").add_data(module.conv_bias.data[: d_inner])
+                                draw_registry.get("B_bias").add_data(module.conv_bias.data[d_inner: d_inner + d_state])
+                                draw_registry.get("C_bias").add_data(module.conv_bias.data[-d_state:])
+
             self.optimizer.step()
             self.lr_scheduler.step()
             self.optimizer.zero_grad()
@@ -378,8 +396,6 @@ class Trainer:
                         "fwd+bwd": (t2 - t0),
                     }
                 )
-                if "gradient_norm" in self.logging_metrics:
-                    self.logging_metrics["gradient_norm"] = total_norm
                 if self.gpu_id in [-1, 0]:
                 # TODO: add train metrics and val metrics here
                     (

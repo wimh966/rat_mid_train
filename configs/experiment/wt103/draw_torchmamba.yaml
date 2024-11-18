@@ -26,9 +26,9 @@ optimization:
 draw:
   max_step: 2000
   step_gap: 20
-  draw_list: [x, dt, dA, B, C, Bx, CABx, input, pre_dt]
-  draw_shape: [4, 3]
-  figsize: [20, 15]
+  draw_list: [x, dt, dA, B, C, Bx, CABx, input, pre_dt, x_wgrad, B_wgrad, C_wgrad, A_wgrad, D_wgrad, out_wgrad, A_wgrad_head0, D_wgrad_head0, x_bias, B_bias, C_bias]
+  draw_shape: [4, 6]
+  figsize: [25, 20]
   path: ${base_dir}/draw/
 
 model:

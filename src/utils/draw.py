@@ -18,7 +18,8 @@ class DrawData:
              "std": [],
              "min": [],
              "max": [],
-             "norm": []} 
+             "norm": [],
+             "dead_values": []} 
             for i in range(num_layers)
         ]
 
@@ -26,12 +27,14 @@ class DrawData:
         self.step = 0
 
     def cac_info(self, y: torch.Tensor):
+        threshold = 1e-6
         return {
             "mean": [y.mean().item()],
             "std": [y.std().item()],
             "min": [y.min().item()],
             "max": [y.max().item()],
-            "norm": [y.norm().item()]
+            "norm": [y.norm().item() / y.numel()],
+            "dead_values": [((y >= -threshold) & (y <= threshold)).sum().item() / y.numel() * 100]
         }
 
     @torch.no_grad()
@@ -50,3 +53,6 @@ class DrawData:
 
     def draw_norm(self, draw_shape=(1, 1), figsize=None, labels=('steps', 'value'), save_path="test.png"):
         painting_act.draw_norm(self.x_data, self.y_data, draw_shape, figsize, labels, save_path)
+
+    def draw_dead_values(self, draw_shape=(1, 1), figsize=None, labels=('steps', 'value'), save_path="test.png"):
+        painting_act.draw_dead_values(self.x_data, self.y_data, draw_shape, figsize, labels, save_path)
