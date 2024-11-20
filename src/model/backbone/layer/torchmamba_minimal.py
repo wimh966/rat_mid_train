@@ -69,7 +69,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
             self.conv_bias = torch.nn.Parameter(torch.empty(in_proj, **factory_kwargs))
         else:
             self.conv_bias = None
-
+        self.act = torch.nn.SiLU()
         # outputs
         self.norm = RMSNormGated(self.d_inner, eps=1e-9, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
@@ -112,20 +112,17 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
 
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
+        shortcut = hidden_states
         seq_len = hidden_states.shape[-2]
         num_chunk = seq_len // self.chunk_size
-        shortcut = hidden_states
-        xBCg = self.in_proj(hidden_states)
+        xBCg = self.act(self.in_proj(hidden_states))
         x, B, C, g = torch.split(xBCg, [self.d_inner, self.d_state, self.d_state, self.num_head], dim=-1)
         x, B, C, g = self.add_bias(x, B, C, g)
-
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
-
         score = rearrange(torch.sigmoid(g), "b (c l) a -> b a c l", c=num_chunk)
         self_score = 1.0 - score
         self_score[..., 0, 0] = 1.0
         score = torch.log(score + 1e-9)
-
         if os.getenv("draw") == "true":
             with torch.no_grad():
                 draw_registry.get("input").add_data(hidden_states)
@@ -170,7 +167,8 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         if os.getenv("draw") == "true":
             with torch.no_grad():
                 draw_registry.get("norm").add_data(out)
-        return self.out_proj(out) + shortcut, None
+        out = self.out_proj(out) + shortcut
+        return out, None
 
     def step(self, hidden_states, state=None, **kwargs):
         pass
