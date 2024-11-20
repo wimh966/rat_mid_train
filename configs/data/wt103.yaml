@@ -1,5 +1,5 @@
 _name_: wt103
-seq_len: 512 # 1024
+seq_len: 1024 # 1024
 num_bytes: 2
 vocab_size: 50304 # 32000 non-overfitting, but the sequences are not compressed well
 # it's easy for llama tokenizer to get overfitting for wikitext-103

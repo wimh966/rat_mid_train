@@ -24,8 +24,8 @@ optimization:
     warmup_iter: 0.02
 
 draw:
-  max_step: 500
-  step_gap: 10
+  max_step: 2000
+  step_gap: 20
   draw_list: [input, x, B, C, g, score, Bx, CABx, norm, x_wgrad, B_wgrad, C_wgrad,  g_wgrad, g_wgrad_head0, out_wgrad, out_grad, CABx_grad, x_bias, B_bias, C_bias, C_grad_coeff_0, B_grad_coeff_0, x_grad_coeff_0, B_grad_coeff_1, x_grad_coeff_1, B_grad_coeff_2, x_grad_coeff_2]
   draw_shape: [4, 6]
   figsize: [25, 20]

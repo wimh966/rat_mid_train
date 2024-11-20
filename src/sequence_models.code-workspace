@@ -17,6 +17,9 @@
 		},
 		{
 			"path": "../../../utils/painting"
+		},
+		{
+			"path": "../../mamba_draw"
 		}
 	],
 	"settings": {

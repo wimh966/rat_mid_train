@@ -87,7 +87,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
             if "B" in self.xbc_bias_list:
                 B = B + self.conv_bias[self.d_inner: self.d_inner + self.d_state]
             if "C" in self.xbc_bias_list:
-                C = C + self.conv_bias[self.d_inner + 2 * self.d_state: -self.num_head]
+                C = C + self.conv_bias[self.d_inner + self.d_state: -self.num_head]
             if "gate" in self.xbc_bias_list:
                 g = g + self.conv_bias[-self.num_head:]
         elif self.xbc_bias_type == "plus1":
