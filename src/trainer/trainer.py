@@ -298,11 +298,26 @@ class Trainer:
         for draw_name in self.config.draw.draw_list:
             draw_registry.register(draw_name, DrawData(self.task.backbone.num_layers, self.config.draw.max_step, self.config.draw.step_gap))
 
+        def hook_fn(module, grad_input, grad_output):
+            if os.environ["draw"] == "true":
+                draw_registry.get("out_grad").add_data(grad_output[0].data)
+
+        def hook_fn_input(module, grad_input, grad_output):
+            if os.environ["draw"] == "true":
+                draw_registry.get("CABx_grad").add_data(grad_input[0].data)
+
+        from src.model.backbone.layer.torchmamba_minimal import TorchMambaMinimal, RMSNormGated
+        for name, module in self.task.named_modules():
+            if isinstance(module, TorchMambaMinimal):
+                module.register_full_backward_hook(hook_fn)
+            if isinstance(module, RMSNormGated):
+                module.register_full_backward_hook(hook_fn_input)
+
     def finish_draw(self, ):
         for name in draw_registry:
             draw_registry.get(name).draw_mean_std_range(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"mean_std_range_{name}.png"))
             draw_registry.get(name).draw_dead_values(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"dead_{name}.png"))
-
+        
             # draw_registry.get(name).draw_norm(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"norm_{name}.png"))
 
 
@@ -354,26 +369,25 @@ class Trainer:
                 torch.nn.utils.clip_grad_norm_(
                     self.task.parameters(), self.gradient_clipping
                 )
+
             if hasattr(self.config, "draw"):
                 with torch.no_grad():
-                    from src.model.backbone.layer.torchmamba import TorchMamba2
+                    from src.model.backbone.layer.torchmamba_minimal import TorchMambaMinimal
                     for name, module in self.task.named_modules():
-                        if isinstance(module, TorchMamba2):
-                            print(name)
+                        if isinstance(module, TorchMambaMinimal):
                             d_inner = module.d_inner
                             d_state = module.d_state
                             draw_registry.get("x_wgrad").add_data(module.in_proj.weight.grad.data[: d_inner])
                             draw_registry.get("B_wgrad").add_data(module.in_proj.weight.grad.data[d_inner: d_inner + d_state])
-                            draw_registry.get("C_wgrad").add_data(module.in_proj.weight.grad.data[-d_state:])
-                            draw_registry.get("A_wgrad").add_data(module.log_A.grad.data)
-                            draw_registry.get("D_wgrad").add_data(module.D.grad.data)
-                            draw_registry.get("A_wgrad_head0").add_data(module.log_A.grad.data[0])
-                            draw_registry.get("D_wgrad_head0").add_data(module.D.grad.data[0])
+                            draw_registry.get("C_wgrad").add_data(module.in_proj.weight.grad.data[-d_state-module.num_head: -module.num_head])
+                            draw_registry.get("g_wgrad").add_data(module.in_proj.weight.grad.data[-module.num_head: ])
+                            draw_registry.get("g_wgrad_head0").add_data(module.in_proj.weight.grad.data[-module.num_head])
                             draw_registry.get("out_wgrad").add_data(module.out_proj.weight.grad.data)
+
                             if self.config.model.backbone.seq_cell.xbc_bias_type == "learnable":
                                 draw_registry.get("x_bias").add_data(module.conv_bias.data[: d_inner])
                                 draw_registry.get("B_bias").add_data(module.conv_bias.data[d_inner: d_inner + d_state])
-                                draw_registry.get("C_bias").add_data(module.conv_bias.data[-d_state:])
+                                draw_registry.get("C_bias").add_data(module.conv_bias.data[-d_state-module.num_head:])
 
             self.optimizer.step()
             self.lr_scheduler.step()

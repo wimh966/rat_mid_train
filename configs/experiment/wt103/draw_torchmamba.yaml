@@ -2,7 +2,7 @@
 defaults:
   - /data: wt103
   - /model/backbone: sequence
-  - /model/backbone/layer@model.backbone.seq_cell: torchmamba2
+  - /model/backbone/layer@model.backbone.seq_cell: torchmamba_minimal
   - /model/backbone/layer@model.backbone.hidden_cell: identity
   - /model/embedding: lm
   - /model/head: lm
@@ -24,10 +24,10 @@ optimization:
     warmup_iter: 0.02
 
 draw:
-  max_step: 2000
-  step_gap: 20
-  draw_list: [x, dt, dA, B, C, Bx, CABx, input, pre_dt, x_wgrad, B_wgrad, C_wgrad, A_wgrad, D_wgrad, out_wgrad, A_wgrad_head0, D_wgrad_head0, x_bias, B_bias, C_bias]
-  draw_shape: [4, 6]
+  max_step: 15000
+  step_gap: 150
+  draw_list: [input, x, B, C, g, score, Bx, CABx, norm, x_wgrad, B_wgrad, C_wgrad,  g_wgrad, g_wgrad_head0, out_wgrad, out_grad, CABx_grad, x_bias, B_bias, C_bias]
+  draw_shape: [2, 3]
   figsize: [25, 20]
   path: ${base_dir}/draw/
 

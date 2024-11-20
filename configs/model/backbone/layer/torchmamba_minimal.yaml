@@ -1,0 +1,15 @@
+_name_: torchmamba_minimal
+d_model: ${model.backbone.d_model}
+d_state: 128
+d_conv: 4
+expand: 2
+d_head: 64
+bias: false
+conv: true
+conv_bias: false
+xbc_bias_list: ["x", "B", "C"]
+xbc_bias_type: plus1
+chunk_size: 256
+init: ${model.backbone.init}
+conv_init:
+  _name_: torch_uniform
