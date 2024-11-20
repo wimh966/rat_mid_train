@@ -57,6 +57,7 @@ class Trainer:
             if self.local_rank != -1
             else torch.device("cuda")
         )
+        self.draw = True if getattr(config, "draw") is not None else False
         self.ngpus = dist.get_world_size() if self.gpu_id != -1 else 1
         print("The device is {} out of {}".format(self.gpu_id, self.ngpus))
         # set seed
@@ -332,7 +333,7 @@ class Trainer:
     def train(
         self,
     ):
-        if getattr(self.config, "draw", None) is not None:
+        if self.draw:
             self.prepare_draw()
             self.max_step = self.config.draw.max_step
         if self.step >= self.max_step - 1:
@@ -355,7 +356,8 @@ class Trainer:
             torch.cuda.synchronize()
             t0 = time.time()  # TODO: Put the timing in callbacks
             train_loss = 0.0
-            os.environ["draw"] = "true"
+            if self.draw and self.gpu_id == 0:
+                os.environ["draw"] = "true"
             for micro_step in range(self.gradient_accumulation_steps):
                 inputs, labels, *extra_args = next(trainloader_iter)
                 loss = self.forward(inputs, labels)
@@ -370,7 +372,7 @@ class Trainer:
                     self.task.parameters(), self.gradient_clipping
                 )
 
-            if hasattr(self.config, "draw"):
+            if self.draw:
                 with torch.no_grad():
                     from src.model.backbone.layer.torchmamba_minimal import TorchMambaMinimal
                     for name, module in self.task.named_modules():
@@ -420,5 +422,5 @@ class Trainer:
 
             self.save_checkpoint(**{"resume_step": self.step})
 
-        if getattr(self.config, "draw", None):
+        if self.draw:
             self.finish_draw()

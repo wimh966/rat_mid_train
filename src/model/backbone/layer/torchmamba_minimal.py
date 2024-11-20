@@ -119,7 +119,8 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         x, B, C, g = torch.split(xBCg, [self.d_inner, self.d_state, self.d_state, self.num_head], dim=-1)
         x, B, C, g = self.add_bias(x, B, C, g)
 
-        x, B, C = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
+        x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
+
         score = rearrange(torch.sigmoid(g), "b (c l) a -> b a c l", c=num_chunk)
         self_score = 1.0 - score
         self_score[..., 0, 0] = 1.0
@@ -131,10 +132,18 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
                 draw_registry.get("x").add_data(x)
                 draw_registry.get("B").add_data(B)
                 draw_registry.get("C").add_data(C)
-                draw_registry.get("Bx").add_data(torch.einsum("baclh,baclp->baclhp", B, x))
+                draw_registry.get("Bx").add_data(torch.einsum("balh,balp->balhp", B, x))
                 draw_registry.get("g").add_data(g)
                 draw_registry.get("score").add_data(1.0 - self_score)
+                draw_registry.get("C_grad_coeff_0").add_data(torch.einsum("balh,balp -> balh", B, x)[:, 0])
+                draw_registry.get("B_grad_coeff_0").add_data(torch.einsum("balh,balp -> balh", C, x)[:, 0])
+                draw_registry.get("x_grad_coeff_0").add_data(torch.einsum("balh,balh -> bal", B, C)[:, 0])
+                draw_registry.get("B_grad_coeff_1").add_data(torch.einsum("balh,balp -> balh", C[..., 1:, :], x[..., :-1, :])[:, 0])
+                draw_registry.get("x_grad_coeff_1").add_data(torch.einsum("balh,balh -> bal", B[..., :-1, :], C[..., 1:, :])[:, 0])
+                draw_registry.get("B_grad_coeff_2").add_data(torch.einsum("balh,balp -> balh", C[..., 2:, :], x[..., :-2, :])[:, 0])
+                draw_registry.get("x_grad_coeff_2").add_data(torch.einsum("balh,balh -> bal", B[..., :-2, :], C[..., 2:, :])[:, 0])
 
+        x, B, C = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C)]  # head format
         x = x * self_score.unsqueeze(-1)  # (b a c l h)
         score_segsum_intra = torch.exp(segsum(score))
         score_cumsum = torch.cumsum(score, dim=-1) # (b a c l)

@@ -75,7 +75,7 @@ class LMEmbedding(Base):
                 dim=pos_emb.k_channel,
                 max_position_embeddings=seq_len,
                 base=pos_emb.base,
-                device=kwargs.get("device", "cuda")
+                device=kwargs.get("device", "cuda"),
             )
         elif pos_emb._name_ == "empty":
             pass
