@@ -5,6 +5,7 @@ d_conv: 4
 expand: 2
 d_head: 64
 bias: false
+out_gating: false
 conv: true
 conv_bias: true
 xbc_bias_list: ["x", "B", "C"]

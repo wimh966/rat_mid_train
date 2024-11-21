@@ -197,7 +197,7 @@ class TorchMamba2(Base):  # attention + ln + residual connection
                 draw_registry.get("CABx").add_data(out)
 
         out = rearrange(out + shortcut * self.D.unsqueeze(-1).unsqueeze(-1), "b a l h -> b l (a h)")
-        out = self.norm(out, z)
+        out = self.norm(out)
         return self.out_proj(out), (conv_state, final_state) if return_state else None
 
     def step(self, hidden_states, state=None, **kwargs):

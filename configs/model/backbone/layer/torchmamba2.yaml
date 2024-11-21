@@ -6,9 +6,9 @@ expand: 2
 d_head: 64
 bias: false
 conv: true
-conv_bias: false
+conv_bias: true
 xbc_bias_list: ["x", "B", "C"]
-xbc_bias_type: plus1
+xbc_bias_type: learnable
 A_range: [1, 16]
 dt_range: [0.001, 0.1]
 chunk_size: 256

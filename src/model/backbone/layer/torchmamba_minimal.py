@@ -38,6 +38,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         xbc_bias_list=["x", "B", "C"],
         xbc_bias_type="plus1", # plus1, learnable
         conv=True,
+        out_gating=False,
         shortcut_fn="normal", # normal, ssm
         act_fn="tanh", # tanh, silu, relu
         chunk_size=256,
@@ -64,9 +65,6 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         self.conv_init = conv_init
         # in_proj first
         in_proj = self.d_inner + 2 * self.d_state + self.num_head
-        self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
-        self.xbc_bias_type = xbc_bias_type
-        self.xbc_bias_list = xbc_bias_list
         if conv_bias:
             self.conv_bias = torch.nn.Parameter(torch.empty(in_proj, **factory_kwargs))
         else:
@@ -74,6 +72,13 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         if conv:
             self.conv = conv
             self.conv_weight = torch.nn.Parameter(torch.empty(in_proj, self.d_conv, **factory_kwargs))
+
+        self.out_gating = out_gating
+        if self.out_gating:
+            in_proj = in_proj + self.d_inner
+        self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
+        self.xbc_bias_type = xbc_bias_type
+        self.xbc_bias_list = xbc_bias_list
         self.shortcut_fn = shortcut_fn
         if act_fn == "silu":
             self.act_fn = torch.nn.SiLU()
@@ -131,7 +136,12 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
             shortcut = hidden_states
         seq_len = hidden_states.shape[-2]
         num_chunk = seq_len // self.chunk_size
-        xBCg = self.in_proj(hidden_states)
+        if self.out_gating:
+            zxBCg = self.in_proj(hidden_states)
+            z, xBCg = torch.split(zxBCg, [self.d_inner, self.d_inner + 2 * self.d_state + self.num_head], dim=-1)
+        else:
+            xBCg = self.in_proj(hidden_states)
+            z = None
         if self.conv:
             xBCg = causal_conv1d_fn(xBCg.transpose(-1, -2), self.conv_weight, None, None).transpose(-1, -2)
         x, B, C, g = torch.split(xBCg, [self.d_inner, self.d_state, self.d_state, self.num_head], dim=-1)
