@@ -115,9 +115,10 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         shortcut = hidden_states
         seq_len = hidden_states.shape[-2]
         num_chunk = seq_len // self.chunk_size
-        xBCg = self.act(self.in_proj(hidden_states))
+        xBCg = self.in_proj(hidden_states)
         x, B, C, g = torch.split(xBCg, [self.d_inner, self.d_state, self.d_state, self.num_head], dim=-1)
         x, B, C, g = self.add_bias(x, B, C, g)
+        x, B, C = [F.tanh(m) for m in (x, B, C)]
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
         score = rearrange(torch.sigmoid(g), "b (c l) a -> b a c l", c=num_chunk)
         self_score = 1.0 - score
