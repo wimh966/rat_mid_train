@@ -195,7 +195,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
                 draw_registry.get("CABx").add_data(out)
         if self.shortcut_fn == "ssm":
             out = out + shortcut
-        out = self.norm(out)
+        out = self.norm(out, z)
         if os.getenv("draw") == "true":
             with torch.no_grad():
                 draw_registry.get("norm").add_data(out)
