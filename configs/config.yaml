@@ -6,7 +6,7 @@ base_dir: ../../exp
 wandb:
   entity: xiuying-wei
   project: sequence_model
-  job_type: test
+  job_type: residual_type
   mode: online
   anonymous: allow
   dir: ${base_dir}

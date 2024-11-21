@@ -38,6 +38,8 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         xbc_bias_list=["x", "B", "C"],
         xbc_bias_type="plus1", # plus1, learnable
         conv=True,
+        shortcut_fn="normal", # normal, ssm
+        act_fn="tanh", # tanh, silu, relu
         chunk_size=256,
         init=None,
         conv_init=None,
@@ -69,7 +71,18 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
             self.conv_bias = torch.nn.Parameter(torch.empty(in_proj, **factory_kwargs))
         else:
             self.conv_bias = None
-        self.act = torch.nn.SiLU()
+        if conv:
+            self.conv = conv
+            self.conv_weight = torch.nn.Parameter(torch.empty(in_proj, self.d_conv, **factory_kwargs))
+        self.shortcut_fn = shortcut_fn
+        if act_fn == "silu":
+            self.act_fn = torch.nn.SiLU()
+        elif act_fn == "relu":
+            self.act_fn = torch.nn.ReLU()
+        elif act_fn == "tanh":
+            self.act_fn = torch.nn.Tanh()
+        else:
+            raise NotImplementedError
         # outputs
         self.norm = RMSNormGated(self.d_inner, eps=1e-9, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
@@ -79,6 +92,8 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         super()._init_weights(module, init_config)
         if self.conv_bias is not None:
             nn.init.uniform_(self.conv_bias, -0.5, 0.5)
+        if self.conv_weight is not None:
+            nn.init.uniform_(self.conv_weight, -0.5, 0.5)
 
     def add_bias(self, x, B, C, g):
         if self.xbc_bias_type == "learnable":
@@ -112,13 +127,18 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
 
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
-        shortcut = hidden_states
+        if self.shortcut_fn == "normal":
+            shortcut = hidden_states
         seq_len = hidden_states.shape[-2]
         num_chunk = seq_len // self.chunk_size
         xBCg = self.in_proj(hidden_states)
+        if self.conv:
+            xBCg = causal_conv1d_fn(xBCg.transpose(-1, -2), self.conv_weight, None, None).transpose(-1, -2)
         x, B, C, g = torch.split(xBCg, [self.d_inner, self.d_state, self.d_state, self.num_head], dim=-1)
         x, B, C, g = self.add_bias(x, B, C, g)
-        x, B, C = [F.tanh(m) for m in (x, B, C)]
+        x, B, C = [self.act_fn(m) for m in (x, B, C)]
+        if self.shortcut_fn == "ssm":
+            shortcut = x
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
         score = rearrange(torch.sigmoid(g), "b (c l) a -> b a c l", c=num_chunk)
         self_score = 1.0 - score
@@ -163,12 +183,15 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         if os.getenv("draw") == "true":
             with torch.no_grad():
                 draw_registry.get("CABx").add_data(out)
-
+        if self.shortcut_fn == "ssm":
+            out = out + shortcut
         out = self.norm(out)
         if os.getenv("draw") == "true":
             with torch.no_grad():
                 draw_registry.get("norm").add_data(out)
-        out = self.out_proj(out) + shortcut
+        out = self.out_proj(out)
+        if self.shortcut_fn == "normal":
+            out = out + shortcut
         return out, None
 
     def step(self, hidden_states, state=None, **kwargs):

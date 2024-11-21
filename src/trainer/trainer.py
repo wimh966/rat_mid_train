@@ -318,7 +318,6 @@ class Trainer:
         for name in draw_registry:
             draw_registry.get(name).draw_mean_std_range(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"mean_std_range_{name}.png"))
             draw_registry.get(name).draw_dead_values(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"dead_{name}.png"))
-        
             # draw_registry.get(name).draw_norm(draw_shape=self.config.draw.draw_shape, figsize=self.config.draw.figsize, save_path=os.path.join(self.config.draw.path, f"norm_{name}.png"))
 
 
@@ -356,7 +355,7 @@ class Trainer:
             torch.cuda.synchronize()
             t0 = time.time()  # TODO: Put the timing in callbacks
             train_loss = 0.0
-            if self.draw and self.gpu_id == 0:
+            if self.draw:
                 os.environ["draw"] = "true"
             for micro_step in range(self.gradient_accumulation_steps):
                 inputs, labels, *extra_args = next(trainloader_iter)
@@ -422,5 +421,5 @@ class Trainer:
 
             self.save_checkpoint(**{"resume_step": self.step})
 
-        if self.draw:
+        if self.draw and self.gpu_id == 0:
             self.finish_draw()
