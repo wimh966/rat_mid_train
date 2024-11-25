@@ -39,7 +39,6 @@ class FFN(Base):  # two layers + ln + residual connection
         self.ln = norm_registry[ln](self.d_model)  # only support pre-normalization here
         assert residual in ["identity", "residual"]  # either identity or residual
         self.dropout = nn.Dropout(p=hidden_drop)
-        self.residual = residual_registry[residual]()
         self.apply(lambda module: self._init_weights(module=module, init_config=init))
 
     def forward(self, input):
@@ -48,7 +47,7 @@ class FFN(Base):  # two layers + ln + residual connection
         fc1_out = self.fc1(input)
         act_out = self.act_func(fc1_out)
         fc2_outs = self.dropout(self.fc2(act_out))
-        return self.residual(fc2_outs, shortcut)
+        return fc2_outs + shortcut
 
     def nflops(self, bs):
         return 2 * bs * self.nparams

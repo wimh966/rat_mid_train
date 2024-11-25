@@ -33,15 +33,19 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         expand=2,
         d_head=64,
         bias=False,
-        conv_bias=False,
-        xbc_bias_list=["x", "B", "C"],
-        xbc_bias_type="plus1", # plus1, learnable, kernel
-        conv=True,
         A_range=(1, 16),
         dt_range=(0.001, 0.1),
         chunk_size=256,
         init=None,
         conv_init=None,
+        conv_bias=False,
+        conv=True,
+        xbc_bias_list=["x", "B", "C"],
+        xbc_bias_type="plus1", # plus1, learnable
+        out_gating=False,
+        ssm_shortcut=True, # normal, ssm
+        act_fn="tanh", # tanh, silu, relu
+        norm_eps=1e-5,
         **kwargs,
     ):
         super().__init__()
@@ -62,35 +66,48 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         self.num_head = self.d_inner // self.d_head
         self.init = init
         self.conv_init = conv_init
-        # in_proj first
-        in_proj = self.d_inner * 2 + 2 * self.d_state + self.num_head
+        in_proj = self.d_inner + 2 * self.d_state + self.num_head
+        conv_proj = self.d_inner + 2 * self.d_state
+        if conv:
+            self.conv = conv
+            self.conv_weight = torch.nn.Parameter(torch.empty(conv_proj, self.d_conv, **factory_kwargs))
+        if conv_bias:
+            self.conv_bias = torch.nn.Parameter(torch.empty(conv_proj, **factory_kwargs))
+        else:
+            self.conv_bias = None
+
+        self.out_gating = out_gating
+        if self.out_gating:
+            in_proj = in_proj + self.d_inner
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
         self.xbc_bias_type = xbc_bias_type
         self.xbc_bias_list = xbc_bias_list
-        # conv, no conv bias here to simplify things
-        if self.conv:
-            conv_proj = self.d_inner + 2 * self.d_state
-            self.conv_weight = torch.nn.Parameter(torch.empty(conv_proj, self.d_conv, **factory_kwargs))
-            if self.conv_bias:
-                self.conv_bias = torch.nn.Parameter(torch.empty(conv_proj, **factory_kwargs))
-            else:
-                self.conv_bias = None
-        self.act = torch.nn.SiLU()
+        self.ssm_shortcut = ssm_shortcut
+        if act_fn == "silu":
+            self.act_fn = torch.nn.SiLU()
+        elif act_fn == "relu":
+            self.act_fn = torch.nn.ReLU()
+        elif act_fn == "tanh":
+            self.act_fn = torch.nn.Tanh()
+        else:
+            raise NotImplementedError
         # dt_bias to adjust the range and dA
         self.prepare_dt_bias(dt_range, **factory_kwargs)
         log_A = torch.log(torch.empty(self.num_head, **factory_kwargs).uniform_(*A_range))
         self.log_A = nn.Parameter(log_A)
         # outputs
+        self.input_norm = RMSNormGated(self.d_model, eps=norm_eps, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
         self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
-        self.norm = RMSNormGated(self.d_inner, eps=1e-9, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
+        self.norm = RMSNormGated(self.d_inner, eps=norm_eps, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
-        if self.conv:
-            init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-            init_func(self.conv_weight, self.conv_bias)
+        if self.conv_bias is not None:
+            nn.init.uniform_(self.conv_bias, -0.5, 0.5)
+        if self.conv_weight is not None:
+            nn.init.uniform_(self.conv_weight, -0.5, 0.5)
 
     def prepare_dt_bias(self, dt_range, **factory_kwargs):
         # Initialize log dt bias
@@ -109,25 +126,15 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         # name.endswith("bias") in param_grouping.py
         self.dt_bias._no_weight_decay = True
 
-    def forward(self, hidden_states, return_state=False, chunk_wise=True, **kwargs):
-        zxBCdt = self.in_proj(hidden_states)
-        z, xBC, dt = torch.split(zxBCdt, [self.d_inner, self.d_inner + 2 * self.d_state, self.num_head], dim=-1) # (b l h)
-        conv_state = xBC[:, -self.d_conv + 1:,:] if return_state else None
-        # xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
+    def add_bias(self, x, B, C):
         if self.xbc_bias_type == "learnable":
-            x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
-            x = causal_conv1d_fn(x.transpose(-1, -2), self.conv_weight[: self.d_inner],
-                                 self.conv_bias[: self.d_inner] if "x" in self.xbc_bias_list else None, activation="silu").transpose(-1, -2)
-            B = causal_conv1d_fn(B.transpose(-1, -2), self.conv_weight[self.d_inner: self.d_inner + self.d_state],
-                                 self.conv_bias[self.d_inner: self.d_inner + self.d_state] if "B" in self.xbc_bias_list else None, activation="silu").transpose(-1, -2)
-            C = causal_conv1d_fn(C.transpose(-1, -2), self.conv_weight[-self.d_state:],
-                                 self.conv_bias[-self.d_state:] if "C" in self.xbc_bias_list else None, activation="silu").transpose(-1, -2)
-
+            if "x" in self.xbc_bias_list:
+                x = x + self.conv_bias[: self.d_inner]
+            if "B" in self.xbc_bias_list:
+                B = B + self.conv_bias[self.d_inner: self.d_inner + self.d_state]
+            if "C" in self.xbc_bias_list:
+                C = C + self.conv_bias[self.d_inner + self.d_state: -self.num_head]
         elif self.xbc_bias_type == "plus1":
-            x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
-            x = causal_conv1d_fn(x.transpose(-1, -2), self.conv_weight[: self.d_inner], None, activation="silu").transpose(-1, -2)
-            B = causal_conv1d_fn(B.transpose(-1, -2), self.conv_weight[self.d_inner: self.d_inner + self.d_state], None, activation="silu").transpose(-1, -2)
-            C = causal_conv1d_fn(C.transpose(-1, -2), self.conv_weight[-self.d_state:], None, activation="silu").transpose(-1, -2)
             if "x" in self.xbc_bias_list:
                 x = x + 1.0
             if "B" in self.xbc_bias_list:
@@ -135,18 +142,28 @@ class TorchMamba2(Base):  # attention + ln + residual connection
             if "C" in self.xbc_bias_list:
                 C = C + 1.0
         elif self.xbc_bias_type == "kernel":
-            xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, None).transpose(-1, -2)
-            x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
             B = torch.nn.functional.elu(B) + 1
             C = torch.nn.functional.elu(C) + 1
-            x = self.act(x)
+        return x, B, C
 
+    def forward(self, hidden_states, return_state=False, chunk_wise=True, **kwargs):
+        block_shortcut = hidden_states
+        hidden_states = self.input_norm(hidden_states)
+        zxBCdt = self.in_proj(hidden_states)
+        z, xBC, dt = torch.split(zxBCdt, [self.d_inner, self.d_inner + 2 * self.d_state, self.num_head], dim=-1) # (b l h)
+        if self.conv:
+            xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, None, None).transpose(-1, -2)
+        x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
+        x, B, C = self.add_bias(x, B, C)
+        x, B, C = [self.act_fn(m) for m in (x, B, C)]
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))] # head format
-        shortcut = x
+        if self.ssm_shortcut == "ssm":
+            shortcut = x
         # dt
-        if os.getenv("draw") == "true":
-            draw_registry.get("pre_dt").add_data(dt)
-            draw_registry.get("input").add_data(hidden_states)
+        with torch.no_grad():
+            if os.getenv("draw") == "true":
+                draw_registry.get("pre_dt").add_data(dt)
+                draw_registry.get("input").add_data(hidden_states)
         dt = nn.functional.softplus(dt + self.dt_bias)
         dt = rearrange(dt, "b l a -> b a l")
         # dA and x
@@ -197,8 +214,8 @@ class TorchMamba2(Base):  # attention + ln + residual connection
                 draw_registry.get("CABx").add_data(out)
 
         out = rearrange(out + shortcut * self.D.unsqueeze(-1).unsqueeze(-1), "b a l h -> b l (a h)")
-        out = self.norm(out)
-        return self.out_proj(out), (conv_state, final_state) if return_state else None
+        out = self.norm(out, z)
+        return self.out_proj(out) + block_shortcut, None
 
     def step(self, hidden_states, state=None, **kwargs):
         conv_state = state[0] # (b l h)

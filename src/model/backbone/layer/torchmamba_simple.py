@@ -70,10 +70,10 @@ class TorchMambaSimple(Base):  # attention + ln + residual connection
                 self.conv_bias = None
             init_func = util_config.instantiate(init_registry, conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)
-
         self.act = torch.nn.SiLU()
         # outputs
         self.D = nn.Parameter(torch.ones(self.num_head, **factory_kwargs))
+        self.input_norm = RMSNormGated(self.d_model, eps=1e-9, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
         self.norm = RMSNormGated(self.d_inner, eps=1e-5, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
@@ -83,6 +83,9 @@ class TorchMambaSimple(Base):  # attention + ln + residual connection
 
     def forward(self, hidden_states, return_state=False, chunk_wise=True, **kwargs):
         assert return_state is False
+        block_shortcut = hidden_states
+        hidden_states = self.input_norm(hidden_states)
+
         zxBCq = self.in_proj(hidden_states)
         z, xBC, q= torch.split(zxBCq, [self.d_inner, self.d_inner + 2 * self.d_state, self.d_head], dim=-1) # (b l h)
         xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
@@ -128,7 +131,7 @@ class TorchMambaSimple(Base):  # attention + ln + residual connection
             # residual connection rmsnorm+gating, output_proj
         out = rearrange(out + shortcut * self.D.unsqueeze(-1).unsqueeze(-1), "b a l h -> b l (a h)")
         out = self.norm(out, z)
-        return self.out_proj(out), None
+        return self.out_proj(out) + block_shortcut, None
 
     def step(self, hidden_states, state=None, seq_pos=0, **kwargs):
         conv_state = state[0] # (b l h)

@@ -62,22 +62,17 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         self.num_head = self.d_inner // self.d_head
         self.init = init
         self.conv_init = conv_init
-        # in_proj first
-        in_proj = self.d_inner + 2 * self.d_state + self.num_head
-        if conv_bias:
-            self.conv_bias = torch.nn.Parameter(torch.empty(in_proj, **factory_kwargs))
-        else:
-            self.conv_bias = None
+        self.out_gating = out_gating
+        in_proj = self.d_inner + self.num_head
+        self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
         if conv:
             self.conv = conv
             self.conv_weight = torch.nn.Parameter(torch.empty(in_proj, self.d_conv, **factory_kwargs))
+            if conv_bias:
+                self.conv_bias = torch.nn.Parameter(torch.empty(in_proj, **factory_kwargs))
+            else:
+                self.conv_bias = None
 
-        self.out_gating = out_gating
-        if self.out_gating:
-            in_proj = in_proj + self.d_inner
-        self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
-        self.xbc_bias_type = xbc_bias_type
-        self.xbc_bias_list = xbc_bias_list
         if act_fn == "silu":
             self.act_fn = torch.nn.SiLU()
         elif act_fn == "relu":
@@ -86,67 +81,56 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
             self.act_fn = torch.nn.Tanh()
         else:
             raise NotImplementedError
+        self.prepare_BC()
         # outputs
         self.norm = RMSNormGated(self.d_inner, eps=1e-9, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
+    @torch.no_grad()
+    def prepare_BC(self, ):
+        normal_dist = torch.distributions.Normal(loc=0.0, scale=self.d_state ** -0.25)
+        self.B = repeat(torch.arange(1, 1025, 1).cuda(), "t -> t e", e=self.d_state)
+        st_list = torch.arange(0, 0.5, 0.5 / (self.d_state + 1))[1:].cuda()
+        ed_list = 1.0 - st_list
+        self.B = st_list + (self.B - 1) / 1023 * (ed_list - st_list)
+        self.B = normal_dist.icdf(self.B)
+        self.C = self.B
+
+    @torch.no_grad()
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
-        if self.conv_bias is not None:
-            nn.init.uniform_(self.conv_bias, -0.5, 0.5)
-        if self.conv_weight is not None:
-            nn.init.uniform_(self.conv_weight, -0.5, 0.5)
-
-    def add_bias(self, x, B, C, g):
-        if self.xbc_bias_type == "learnable":
-            if "x" in self.xbc_bias_list:
-                x = x + self.conv_bias[: self.d_inner]
-            if "B" in self.xbc_bias_list:
-                B = B + self.conv_bias[self.d_inner: self.d_inner + self.d_state]
-            if "C" in self.xbc_bias_list:
-                C = C + self.conv_bias[self.d_inner + self.d_state: -self.num_head]
-            if "gate" in self.xbc_bias_list:
-                g = g + self.conv_bias[-self.num_head:]
-        elif self.xbc_bias_type == "plus1":
-            if "x" in self.xbc_bias_list:
-                x = x + 1.0
-            if "B" in self.xbc_bias_list:
-                B = B + 1.0
-            if "C" in self.xbc_bias_list:
-                C = C + 1.0
-            if "gate" in self.xbc_bias_list:
-                g = g + 1.0
-        elif self.xbc_bias_type == "plus2":
-            if "x" in self.xbc_bias_list:
-                x = x + 2.0
-            if "B" in self.xbc_bias_list:
-                B = B + 2.0
-            if "C" in self.xbc_bias_list:
-                C = C + 2.0
-            if "gate" in self.xbc_bias_list:
-                g = g + 2.0
-        return x, B, C, g
+        init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
+        init_func(self.conv_weight, self.conv_bias)
+        log_min = torch.log(torch.tensor(1.0 / self.d_state))  # log(1/k)
+        log_max = torch.log(torch.tensor(self.d_state))       # log(k)
+        log_uniform = torch.rand((self.num_head, self.d_state)) * (log_max - log_min) + log_min
+        self.B = log_uniform * self.B
+        self.B[:, :self.d_state // 2] *= -1
+        self.C = log_uniform * self.C
+        self.C[:, :self.d_state // 2] *= -1 
 
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
         shortcut = hidden_states
         seq_len = hidden_states.shape[-2]
         num_chunk = seq_len // self.chunk_size
-        if self.out_gating:
-            zxBCg = self.in_proj(hidden_states)
-            z, xBCg = torch.split(zxBCg, [self.d_inner, self.d_inner + 2 * self.d_state + self.num_head], dim=-1)
-        else:
-            xBCg = self.in_proj(hidden_states)
-            z = None
+        xzg = self.in_proj(hidden_states)
         if self.conv:
-            xBCg = causal_conv1d_fn(xBCg.transpose(-1, -2), self.conv_weight, None, None).transpose(-1, -2)
-        x, B, C, g = torch.split(xBCg, [self.d_inner, self.d_state, self.d_state, self.num_head], dim=-1)
-        x, B, C, g = self.add_bias(x, B, C, g)
-        x, B, C = [self.act_fn(m) for m in (x, B, C)]
+            xzg = causal_conv1d_fn(xzg.transpose(-1, -2), self.conv_weight, self.conv_bias, None).transpose(-1, -2)
 
-        x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
-        score = rearrange(torch.sigmoid(g), "b (c l) a -> b a c l", c=num_chunk)
+        if self.out_gating:
+            x, z, g = torch.split(xzg, [self.d_inner, self.d_inner, self.num_head], dim=-1)
+            x = self.act_fn(x)
+            z = torch.sigmoid(z)
+            g = torch.sigmoid(g)
+        else:
+            z = None
+            x, g = torch.split(xzg, [self.d_inner, self.num_head], dim=-1)
+            x = self.act_fn(x)
+            g = torch.sigmoid(g)
+        x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, self.B, self.C), (self.num_head, 1, 1))]  # head format
+        score = rearrange(g, "b (c l) a -> b a c l", c=num_chunk)
         self_score = 1.0 - score
         self_score[..., 0, 0] = 1.0
         score = torch.log(score + 1e-9)

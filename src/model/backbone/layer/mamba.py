@@ -1,3 +1,4 @@
+from mamba_ssm.ops.triton.layernorm_gated import RMSNorm as RMSNormGated
 from mamba_ssm import Mamba2
 import math
 import torch
@@ -18,12 +19,15 @@ class WrapMamba2(Mamba2, Base):  # attention + ln + residual connection
         bias=False,
         conv_bias=False,
         init=None,
+        norm_eps=1e-5,
         **kwargs,
     ):
         factory_kwargs = {
             "device": kwargs.get("device", "cuda"),
             "dtype": kwargs.get("dtype", torch.float32),
         }
+        self.input_norm = RMSNormGated(self.d_model, eps=norm_eps, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
+        # there is no way to pass the norm_eps in the block
         super().__init__(
             d_model=d_model,
             d_state=d_state,
@@ -40,17 +44,15 @@ class WrapMamba2(Mamba2, Base):  # attention + ln + residual connection
     def forward(
         self, hidden_states, return_state=False, **kwargs
     ):  # TODO: deal with return_state == True, get the state
-        return super().forward(hidden_states), None
+        shortcut = hidden_states
+        hidden_states = self.input_norm(hidden_states)
+        out = super().forward(hidden_states)
+        return out + shortcut, None
 
     def step(
         self, hidden_states, state=None, **kwargs
     ):  # TODO: the state is not justified here. There are some bugs.
-        conv_state = state[0]
-        ssm_state = state[1]
-        output, conv_state, ssm_state = super().step(
-            hidden_states, conv_state, ssm_state
-        )
-        return output, torch.stack(conv_state, ssm_state)
+        pass
 
     def nflops(self, bs, seq_len):  # TODO: check here, in fact. I'm not very sure
         num_chunks = math.ceil(seq_len, self.chunk_size)

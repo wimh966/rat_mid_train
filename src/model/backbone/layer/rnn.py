@@ -44,15 +44,13 @@ class TorchRNN(Base):
         )
 
         self.ln = norm_registry[ln](d_model)  # only support pre-normalization here
-        assert residual in ["identity", "residual"]  # either identity or residual
-        self.residual = residual_registry[residual]()
         self.apply(lambda module: self._init_weights(module=module, init_config=init))
 
     def forward(self, input: torch.Tensor, return_state=False, **kwargs):
         shortcut = input
         input = self.ln(input)
         input, state = self.torch_rnn(input)
-        return self.residual(input, shortcut), self.postprocess_state(state) if return_state else None
+        return input + shortcut, self.postprocess_state(state) if return_state else None
 
     def preprocess_state(self, state): # (num_states, ...), make it into ((1, ...),)
         state = torch.unbind(state, dim=0)
