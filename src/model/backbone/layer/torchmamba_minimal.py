@@ -44,7 +44,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         chunk_size=256,
         init=None,
         conv_init=None,
-        norm_eps=1e-5,
+        norm_eps=1.0e-9,
         **kwargs,
     ):
         super().__init__()
@@ -99,7 +99,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         super()._init_weights(module, init_config)
         if self.conv_bias is not None:
             nn.init.uniform_(self.conv_bias, -0.5, 0.5)
-        if self.conv_weight is not None:
+        if self.conv:
             nn.init.uniform_(self.conv_weight, -0.5, 0.5)
 
     def add_bias(self, x, B, C, g):

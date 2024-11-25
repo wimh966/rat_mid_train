@@ -106,7 +106,7 @@ class TorchMamba2(Base):  # attention + ln + residual connection
         super()._init_weights(module, init_config)
         if self.conv_bias is not None:
             nn.init.uniform_(self.conv_bias, -0.5, 0.5)
-        if self.conv_weight is not None:
+        if self.conv:
             nn.init.uniform_(self.conv_weight, -0.5, 0.5)
 
     def prepare_dt_bias(self, dt_range, **factory_kwargs):

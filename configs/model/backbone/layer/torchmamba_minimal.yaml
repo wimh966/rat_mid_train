@@ -6,13 +6,14 @@ expand: 2
 d_head: 64
 bias: false
 out_gating: false
-conv: true
-conv_bias: true
+conv: false
+conv_bias: false
 xbc_bias_list: ["x", "B", "C"]
 xbc_bias_type: learnable
-shortcut_fn: normal
+ssm_shortcut: false
 act_fn: silu
 chunk_size: 256
+norm_eps: 1.0e-9
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform

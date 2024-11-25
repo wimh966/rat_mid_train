@@ -118,7 +118,6 @@ class Trainer:
             "fwd+bwd": 0.0,
         }
         for metric in self.config.task.metric_names:
-            self.logging_metrics[f"train_{metric}"] = 0.0
             self.logging_metrics[f"val_{metric}"] = 0.0
         if self.config.trainer.check_gradient_norm:
             self.logging_metrics["gradient_norm"] = 0.0
@@ -359,7 +358,8 @@ class Trainer:
                 os.environ["draw"] = "true"
             for micro_step in range(self.gradient_accumulation_steps):
                 inputs, labels, *extra_args = next(trainloader_iter)
-                loss = self.forward(inputs, labels)
+                forward_output = self.forward(inputs, labels)
+                loss = forward_output["loss"]
                 loss = loss / self.gradient_accumulation_steps
                 train_loss += loss.item()
                 loss.backward()
@@ -398,19 +398,21 @@ class Trainer:
             self.step += 1
             if (self.step + 1) % self.log_interval == 0:
                 if self.config.trainer.eval_when_log:
-                    val_loss, *extra_out = self.validate()
+                    validate_out = self.validate()
                     self.task_wrapper.train()
                 else:
                     val_loss = 0.0
                 self.logging_metrics.update(
                     {
                         "train_loss": train_loss,
-                        "val_loss": val_loss,
+                        "val_loss": validate_out["loss"],
                         "step": self.step,
                         "lr": self.optimizer.param_groups[0]["lr"],
                         "fwd+bwd": (t2 - t0),
                     }
                 )
+                for metric in self.config.task.metric_names:
+                    self.logging_metrics[f"val_{metric}"] = validate_out[f"{metric}"]
                 if self.gpu_id in [-1, 0]:
                 # TODO: add train metrics and val metrics here
                     (

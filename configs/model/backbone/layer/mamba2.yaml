@@ -5,5 +5,5 @@ d_conv: 4
 expand: 2
 chunk_size: 256
 bias: false
-conv_bias: true
+conv_bias: false
 init: ${model.backbone.init}

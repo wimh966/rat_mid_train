@@ -26,7 +26,6 @@ class WrapMamba2(Mamba2, Base):  # attention + ln + residual connection
             "device": kwargs.get("device", "cuda"),
             "dtype": kwargs.get("dtype", torch.float32),
         }
-        self.input_norm = RMSNormGated(self.d_model, eps=norm_eps, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
         # there is no way to pass the norm_eps in the block
         super().__init__(
             d_model=d_model,
@@ -38,6 +37,9 @@ class WrapMamba2(Mamba2, Base):  # attention + ln + residual connection
             conv_bias=conv_bias,
             **factory_kwargs,
         )
+        self.d_model = d_model
+        self.input_norm = RMSNormGated(self.d_model, eps=norm_eps, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
+
         # do init on its own
         # self.apply(lambda module: self._init_weights(module=module, init_config=init))
 

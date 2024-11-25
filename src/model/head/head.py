@@ -7,7 +7,7 @@ from ..base import Base
 @head_registry.register("lm")
 class LMHead(Base):
 
-    def __init__(self, vocab_size, d_model, init: dict = None, **kwargs):
+    def __init__(self, vocab_size, d_model, init: dict = None, num_length=0, **kwargs):
         super().__init__()
         self.vocab_size = vocab_size
         self.d_model = d_model
@@ -18,12 +18,16 @@ class LMHead(Base):
             device=kwargs.get("device", "cuda"),
             dtype=kwargs.get("dtype", torch.float32),
         )
-
         self.apply(
             lambda module: self._init_weights(module=module, init_config=init)
         )
+        self.num_length = num_length # 0 means all, 1 means the last, ...
 
-    def forward(self, input):
+    def forward(self, input: torch.Tensor):
+        if self.num_length != -1:
+            input = input[..., -self.num_length:,:]
+        if input.shape[-2] == 1:
+            input = input.squeeze(-2)
         lm_logits = self.lm_head(input)
         return lm_logits
 
