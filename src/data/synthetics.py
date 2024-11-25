@@ -294,18 +294,17 @@ class ICLDataloader:
         )
 
 
-# dataloader = ICLDataloader(num_examples=5000,
-#                            num_test_examples=500,
-#                            vocab_size=20,
-#                            input_seq_len=40,
-#                            batch_size=1,
-#                            copy_method="induction_head",
-#                            data_dir="/claire-rcp-scratch/shared/xwei/dataset/synthetics/")
-# train_loader = dataloader.train_dataloader()
-# val_loader = dataloader.val_dataloader()
+dataloader = ICLDataloader(num_examples=5000,
+                           num_test_examples=500,
+                           vocab_size=20,
+                           input_seq_len=40,
+                           batch_size=1,
+                           copy_method="induction_head",
+                           data_dir="/claire-rcp-scratch/shared/xwei/dataset/synthetics/")
+train_loader = dataloader.train_dataloader()
+val_loader = dataloader.val_dataloader()
 
-# for i, (inputs, labels, *extra_args) in enumerate(val_loader):
-#     print(inputs.shape)
-#     print(labels.shape)
-#     print(inputs, labels)
-#     break
+# data_loader1 = iter(train_loader)
+# data_loader2 = iter(train_loader)
+# print(next(data_loader1))
+# print(next(data_loader2))

@@ -347,8 +347,13 @@ class Trainer:
         trainloader_iter = iter(self.train_loader)
         for i in range(0, self.step + 1):
             for j in range(self.gradient_accumulation_steps):
-                # for reproduction
-                next(trainloader_iter)
+                try:
+                    # Get the next batch
+                    next(trainloader_iter)
+                except StopIteration:
+                    # Reinitialize the iterator if exhausted
+                    trainloader_iter = iter(self.train_loader)
+                    next(trainloader_iter)  # Fetch the next batch from the new iterator
 
         for i in train_iterator:
             torch.cuda.synchronize()
@@ -357,7 +362,13 @@ class Trainer:
             if self.draw:
                 os.environ["draw"] = "true"
             for micro_step in range(self.gradient_accumulation_steps):
-                inputs, labels, *extra_args = next(trainloader_iter)
+                try:
+                    # Get the next batch
+                    inputs, labels, *extra_args = next(trainloader_iter)
+                except StopIteration:
+                    # Reinitialize the iterator if exhausted
+                    trainloader_iter = iter(self.train_loader)
+                    inputs, labels, *extra_args = next(trainloader_iter)
                 forward_output = self.forward(inputs, labels)
                 loss = forward_output["loss"]
                 loss = loss / self.gradient_accumulation_steps
