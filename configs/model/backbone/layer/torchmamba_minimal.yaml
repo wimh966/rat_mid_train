@@ -6,6 +6,7 @@ expand: 2
 d_head: 64
 bias: false
 out_gating: false
+gating_design: rnn
 conv: false
 xbc_bias_type: "no"
 ssm_shortcut: false

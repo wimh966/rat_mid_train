@@ -22,7 +22,7 @@ def segsum(x: torch.Tensor):  # produce sum in the manner (]
     return x_segsum
 
 
-# rnn gating, remove convolution
+# remove conv
 @layer_registry.register("torchmamba_minimal")
 class TorchMambaMinimal(Base):  # attention + ln + residual connection
 
@@ -40,6 +40,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         ssm_shortcut=False, # normal, ssm
         act_fn="tanh", # tanh, silu, relu
         extra_norm=False, # extra normalization
+        gating_design="rnn",
         chunk_size=256,
         init=None,
         conv_init=None,
@@ -66,10 +67,11 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         self.num_head = self.d_inner // self.d_head
         self.init = init
         self.conv_init = conv_init
-
+        self.gating_design = gating_design
         # in_proj first
         xbc_proj = self.d_inner + 2 * self.d_state
-        in_proj = xbc_proj + self.num_head + (self.d_inner if self.out_gating else 0)
+        in_proj = xbc_proj + (self.d_inner if self.out_gating else 0) + (self.num_head if self.gating_design != "attention" else self.d_head)
+        self.prepare_gating(**factory_kwargs)
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
         self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs)) if self.xbc_bias_type == "learnable" else None
         self.act_fn = activation_registry[act_fn]
@@ -84,6 +86,57 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         super()._init_weights(module, init_config)
         if self.conv_bias is not None:
             nn.init.uniform_(self.conv_bias, -0.5, 0.5)
+
+    def prepare_gating(self, **factory_kwargs):
+        if self.gating_design == "mamba2":
+            A_range = (1, 16)
+            log_A = torch.log(
+                torch.empty(self.num_head, **factory_kwargs).uniform_(*A_range)
+            )
+            self.log_A = nn.Parameter(log_A)
+
+            dt_range = (0.001, 0.1)
+            # Initialize log dt bias, dt
+            dt_max = dt_range[1]
+            dt_min = dt_range[0]
+            dt_init_floor = 1e-4
+            dt = torch.exp(torch.rand(self.num_head, **factory_kwargs) * (math.log(dt_max) - math.log(dt_min)) + math.log(dt_min))
+            dt = torch.clamp(dt, min=dt_init_floor)
+            # Inverse of softplus: https://github.com/pytorch/pytorch/issues/72759
+            inv_dt = dt + torch.log(-torch.expm1(-dt))
+            self.dt_bias = nn.Parameter(inv_dt)
+            # Just to be explicit. Without this we already don't put wd on dt_bias because of the check
+            # name.endswith("bias") in param_grouping.py
+            self.dt_bias._no_weight_decay = True
+        elif self.gating_design in ["attention", "rnn"]:
+            pass
+        else:
+            raise NotImplementedError
+
+    def get_gating_score_chunk(self, g: torch.Tensor, num_chunk: int, x: torch.Tensor):
+        if self.gating_design == "mamba2":
+            dt = nn.functional.softplus(g + self.dt_bias) # (b l a)
+            dt = rearrange(dt, "b (c l) a -> b a c l", a=self.num_head, c=num_chunk)
+            # dA and x
+            score = dt * (-torch.exp(self.log_A).unsqueeze(-1).unsqueeze(-1))
+            self_score = dt
+        elif self.gating_design == "rnn":
+            score = rearrange(torch.sigmoid(g), "b (c l) a -> b a c l", c=num_chunk)
+            self_score = 1.0 - score
+            self_score[..., 0, 0] = 1.0
+            score = torch.log(score + 1e-9)
+        elif self.gating_design == "attention":
+            q = rearrange(q, "b l (a h) -> b a l h", a=1)
+            self_score = torch.einsum("balh,balh->bal", q, x)
+            prev_score = torch.einsum("balh,balh->bal", q, torch.roll(x, shifts=1, dims=-2))
+            score = F.softmax(torch.stack([prev_score, self_score], dim=-1), dim=-1, dtype=torch.float32).to(q.dtype)
+            score = rearrange(score, "b a (c l) h -> b a c l h", c=num_chunk)
+            self_score = score[..., -1] # (b a c l)
+            self_score[..., 0, 0] = 1.0
+            score = torch.log(score[..., 0] + 1.0e-9)
+        else:
+            raise NotImplementedError
+        return score, self_score
 
     def add_bias_act_split(self, xBC):
         if self.xbc_bias_type == "learnable":
@@ -125,14 +178,13 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         seq_len = hidden_states.shape[-2]
         num_chunk = seq_len // self.chunk_size
         zxBCg = self.in_proj(hidden_states)
-        z, xBC, g = torch.split(zxBCg, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head], dim=-1)
+        z, xBC, g = torch.split(zxBCg, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head], dim=-1)
         x, B, C = self.add_bias_act_split(xBC)
         shortcut = x
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
-        score = rearrange(torch.sigmoid(g), "b (c l) a -> b a c l", c=num_chunk)
-        self_score = 1.0 - score
-        self_score[..., 0, 0] = 1.0
-        score = torch.log(score + 1e-9)
+
+        score, self_score = self.get_gating_score_chunk(g, num_chunk, x)
+
         self.before_ssm_draw(hidden_states, x, B, C, g, self_score)
         # ssm
         x, B, C = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C)]  # head format
