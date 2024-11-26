@@ -59,7 +59,6 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         self.chunk_size = chunk_size
         self.bias = bias
         self.conv = conv
-        assert self.conv is False
         self.xbc_bias_type = xbc_bias_type
         self.out_gating = out_gating
         self.ssm_shortcut = ssm_shortcut
@@ -74,6 +73,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         self.prepare_gating(**factory_kwargs)
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
         self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs)) if self.xbc_bias_type == "learnable" else None
+        self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs)) if self.conv else None
         self.act_fn = activation_registry[act_fn]
 
         # outputs and norm
@@ -86,6 +86,8 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         super()._init_weights(module, init_config)
         if self.conv_bias is not None:
             nn.init.uniform_(self.conv_bias, -0.5, 0.5)
+        if self.conv_weight is not None:
+            nn.init.uniform_(self.conv_weight, -0.5, 0.5)
 
     def prepare_gating(self, **factory_kwargs):
         if self.gating_design == "mamba2":
@@ -126,7 +128,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
             self_score[..., 0, 0] = 1.0
             score = torch.log(score + 1e-9)
         elif self.gating_design == "attention":
-            q = rearrange(q, "b l (a h) -> b a l h", a=1)
+            q = rearrange(g, "b l (a h) -> b a l h", a=1)
             self_score = torch.einsum("balh,balh->bal", q, x)
             prev_score = torch.einsum("balh,balh->bal", q, torch.roll(x, shifts=1, dims=-2))
             score = F.softmax(torch.stack([prev_score, self_score], dim=-1), dim=-1, dtype=torch.float32).to(q.dtype)
@@ -138,7 +140,9 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
             raise NotImplementedError
         return score, self_score
 
-    def add_bias_act_split(self, xBC):
+    def conv_bias_act_split(self, xBC):
+        if self.conv:
+            xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, None, None).transpose(-1, -2)
         if self.xbc_bias_type == "learnable":
             xBC = xBC + self.conv_bias
         elif self.xbc_bias_type == "plus1":
@@ -179,7 +183,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         num_chunk = seq_len // self.chunk_size
         zxBCg = self.in_proj(hidden_states)
         z, xBC, g = torch.split(zxBCg, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head], dim=-1)
-        x, B, C = self.add_bias_act_split(xBC)
+        x, B, C = self.conv_bias_act_split(xBC)
         shortcut = x
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
 
