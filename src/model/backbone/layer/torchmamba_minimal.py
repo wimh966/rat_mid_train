@@ -133,8 +133,8 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         self_score = 1.0 - score
         self_score[..., 0, 0] = 1.0
         score = torch.log(score + 1e-9)
-
         self.before_ssm_draw(hidden_states, x, B, C, g, self_score)
+        # ssm
         x, B, C = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C)]  # head format
         x = x * self_score.unsqueeze(-1)  # (b a c l h)
         score_segsum_intra = torch.exp(segsum(score))
@@ -153,8 +153,8 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         inter_out = torch.einsum("baclh,bacl,bachp -> baclp", C, torch.exp(score_cumsum), state)
         out = intra_out + inter_out
         out = rearrange(out, "b a c l p -> b (c l) (a p)")
-
         out = out + shortcut if self.ssm_shortcut else out
+
         norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm else out
         final_out = self.out_proj(norm_out) + block_shortcut
         self.after_ssm_draw(out, norm_out)
