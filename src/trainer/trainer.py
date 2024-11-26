@@ -118,7 +118,6 @@ class Trainer:
             "fwd+bwd": 0.0,
         }
         for metric in self.config.task.metric_names:
-            self.logging_metrics[f"train_{metric}"] = 0.0
             self.logging_metrics[f"val_{metric}"] = 0.0
 
         # set wandb
@@ -346,14 +345,7 @@ class Trainer:
         trainloader_iter = iter(self.train_loader)
         for i in range(0, self.step + 1):
             for j in range(self.gradient_accumulation_steps):
-                try:
-                    # Get the next batch
-                    next(trainloader_iter)
-                except StopIteration:
-                    # Reinitialize the iterator if exhausted
-                    trainloader_iter = iter(self.train_loader)
-                    next(trainloader_iter)  # Fetch the next batch from the new iterator
-
+                next(trainloader_iter)
         for i in train_iterator:
             torch.cuda.synchronize()
             t0 = time.time()  # TODO: Put the timing in callbacks
@@ -361,14 +353,8 @@ class Trainer:
             if self.draw:
                 os.environ["draw"] = "true"
             for micro_step in range(self.gradient_accumulation_steps):
-                try:
-                    # Get the next batch
-                    inputs, labels, *extra_args = next(trainloader_iter)
-                except StopIteration:
-                    # Reinitialize the iterator if exhausted
-                    trainloader_iter = iter(self.train_loader)
-                    inputs, labels, *extra_args = next(trainloader_iter)
-                loss, train_metrics = self.forward(inputs, labels)
+                inputs, labels, *extra_args = next(trainloader_iter)
+                loss, _ = self.forward(inputs, labels)
                 loss = loss / self.gradient_accumulation_steps
                 train_loss += loss.item()
                 loss.backward()
@@ -421,7 +407,6 @@ class Trainer:
                     }
                 )
                 for metric in self.config.task.metric_names:
-                    self.logging_metrics[f"train_{metric}"] = train_metrics[f"{metric}"].item()
                     self.logging_metrics[f"val_{metric}"] = val_metrics[f"{metric}"]
                 if self.gpu_id in [-1, 0]:
                 # TODO: add train metrics and val metrics here

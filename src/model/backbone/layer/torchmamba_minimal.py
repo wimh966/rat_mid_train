@@ -35,12 +35,13 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         d_head=64,
         bias=False,
         conv_bias=False,
-        conv=True,
+        conv=False,
         xbc_bias_list=["x", "B", "C"],
         xbc_bias_type="plus1", # plus1, learnable
         out_gating=False,
-        ssm_shortcut=True, # normal, ssm
+        ssm_shortcut=False, # normal, ssm
         act_fn="tanh", # tanh, silu, relu
+        extra_norm=False, # extra normalization
         chunk_size=256,
         init=None,
         conv_init=None,
@@ -91,7 +92,9 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
             raise NotImplementedError
         # outputs
         self.input_norm = RMSNormGated(self.d_model, eps=norm_eps, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
-        self.norm = RMSNormGated(self.d_inner, eps=norm_eps, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
+        self.extra_norm = extra_norm
+        if extra_norm:
+            self.norm = RMSNormGated(self.d_inner, eps=norm_eps, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
@@ -143,7 +146,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         x, B, C, g = torch.split(xBCg, [self.d_inner, self.d_state, self.d_state, self.num_head], dim=-1)
         x, B, C, g = self.add_bias(x, B, C, g)
         x, B, C = [self.act_fn(m) for m in (x, B, C)]
-        if self.ssm_shortcut == "ssm":
+        if self.ssm_shortcut:
             shortcut = x
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
         score = rearrange(torch.sigmoid(g), "b (c l) a -> b a c l", c=num_chunk)
@@ -189,9 +192,10 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         if os.getenv("draw") == "true":
             with torch.no_grad():
                 draw_registry.get("CABx").add_data(out)
-        if self.ssm_shortcut == "ssm":
+        if self.ssm_shortcut:
             out = out + shortcut
-        out = self.norm(out, z)
+        if self.extra_norm:
+            out = self.norm(out, z)
         if os.getenv("draw") == "true":
             with torch.no_grad():
                 draw_registry.get("norm").add_data(out)

@@ -54,8 +54,7 @@ class LMTrainer(trainer.Trainer):
         with torch.cuda.amp.autocast(enabled=True, dtype=torch.bfloat16):
             output = self.task_wrapper(input_ids=input_ids, seq_start=0, return_state=False)
             loss = self.task.get_loss(output[0], labels)
-            metrics = self.task.get_metrics(loss, output[0], labels)
-        return loss, metrics
+        return loss, output[0]
 
     @torch.no_grad()
     def validate(self):
@@ -65,9 +64,10 @@ class LMTrainer(trainer.Trainer):
         ddp_metrics = defaultdict(lambda: torch.tensor(0.0, device=self.device))
 
         for i, (inputs, labels, *extra_args) in enumerate(self.val_loader):
-            loss, metrics = self.forward(inputs, labels)
+            loss, output = self.forward(inputs, labels)
             ddp_loss += loss * inputs.shape[0]
             ddp_samples += inputs.shape[0]
+            metrics = self.task.get_metrics(loss, output, labels)
             for metric_name, metric_value in metrics.items():
                 ddp_metrics[metric_name] += metric_value * inputs.size(0)
 
