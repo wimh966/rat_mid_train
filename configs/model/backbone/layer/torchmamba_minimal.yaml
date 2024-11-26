@@ -8,7 +8,7 @@ bias: false
 out_gating: false
 conv: false
 conv_bias: false
-xbc_bias_list: ["x", "B", "C"]
+xbc_bias_list: []
 xbc_bias_type: learnable
 ssm_shortcut: false
 act_fn: silu

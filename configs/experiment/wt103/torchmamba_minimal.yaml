@@ -25,7 +25,7 @@ optimization:
 
 model:
   backbone:
-    num_layers: 24
+    num_layers: 6
     d_model: 768
     dropout: 0.1
     init:

@@ -41,22 +41,12 @@ class BaseTask(nn.Module):
     ):
         super().__init__()
         self.model_config = model_config
-        self.loss = util_config.instantiate(
-            metric_registry, loss, partial=True
-        )  # just a function here without any invokation
-        self.metric_funcs = [
-            util_config.instantiate(metric_registry, m, partial=True)
-            for m in metric_names
-        ]
-        self.embedding = util_config.instantiate(
-            embedding_registry, self.model_config.embedding, **kwargs
-        )
-        self.backbone = util_config.instantiate(
-            backbone_registry, self.model_config.backbone, **kwargs
-        )
-        self.head = util_config.instantiate(
-            head_registry, self.model_config.head, **kwargs
-        )
+        self.loss = util_config.instantiate(metric_registry, loss, partial=True)  # just a function here without any invokation
+        self.metric_names = metric_names
+        self.metric_funcs = [util_config.instantiate(metric_registry, m, partial=True) for m in metric_names]
+        self.embedding = util_config.instantiate(embedding_registry, self.model_config.embedding, **kwargs)
+        self.backbone = util_config.instantiate(backbone_registry, self.model_config.backbone, **kwargs)
+        self.head = util_config.instantiate(head_registry, self.model_config.head, **kwargs)
 
     @property
     def nparams(
@@ -74,7 +64,16 @@ class BaseTask(nn.Module):
     def get_loss(self, prediction=None, labels=None):
         return self.loss(prediction, labels)
 
-    # TODO: support get_metrics
+    def get_metrics(self, loss, prediction, labels):
+        metrics = {}
+        for m, func in zip(self.metric_names, self.metric_funcs):
+            if m in ["ppl"]:
+                metrics[m] = func(loss)
+            elif m in ["acc"]:
+                metrics[m] = func(prediction, labels)
+            else:
+                raise NotImplementedError
+        return metrics
 
     def forward(self, inputs, **kwargs):
         pass

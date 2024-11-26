@@ -5,7 +5,7 @@ from torch.utils.data import TensorDataset, Dataset, DataLoader
 from typing import Dict
 import numpy as np
 from tqdm import tqdm
-# from ..utils.registry import data_registry
+from ..utils.registry import data_registry
 
 
 
@@ -158,7 +158,7 @@ def generate_assoc_recall(
     return " ".join(vocab_seq)
 
 
-# @data_registry.register("icl_synthetics")
+@data_registry.register("icl_synthetics")
 class ICLDataloader:
 
     def __init__(
@@ -285,24 +285,38 @@ class ICLDataloader:
         return self._data_loader(self.dataset['test'], shuffle=False)
 
     def _data_loader(self, dataset: Dataset, shuffle: bool = False) -> DataLoader:
-        return DataLoader(
-            dataset,
-            batch_size=self.batch_size,
-            num_workers=10,
-            shuffle=shuffle,
-            persistent_workers=True
+        return GPUDataloader(dataset, self.batch_size, shuffle)
+
+class GPUDataloader(DataLoader):
+    def __init__(self, dataset, batch_size, shuffle=False):
+        super().__init__(dataset=dataset, 
+                        batch_size=batch_size,
+                        num_workers=10,
+                        shuffle=shuffle,
+                        pin_memory=True,
+                        persistent_workers=True
         )
+        self.nsamples = len(dataset)
 
+    def __iter__(self):
+        # Create an iterator from the parent DataLoader
+        data_iter = super().__iter__()
+        for batch in data_iter:
+            # Assuming each batch is a tuple (input, label)
+            input, label = batch
+            input = input.to('cuda', non_blocking=True)
+            label = label.to('cuda', non_blocking=True)
+            yield input, label
 
-dataloader = ICLDataloader(num_examples=5000,
-                           num_test_examples=500,
-                           vocab_size=20,
-                           input_seq_len=40,
-                           batch_size=1,
-                           copy_method="induction_head",
-                           data_dir="/claire-rcp-scratch/shared/xwei/dataset/synthetics/")
-train_loader = dataloader.train_dataloader()
-val_loader = dataloader.val_dataloader()
+# dataloader = ICLDataloader(num_examples=5000,
+#                            num_test_examples=500,
+#                            vocab_size=20,
+#                            input_seq_len=40,
+#                            batch_size=1,
+#                            copy_method="induction_head",
+#                            data_dir="/claire-rcp-scratch/shared/xwei/dataset/synthetics/")
+# train_loader = dataloader.train_dataloader()
+# val_loader = dataloader.val_dataloader()
 
 # data_loader1 = iter(train_loader)
 # data_loader2 = iter(train_loader)

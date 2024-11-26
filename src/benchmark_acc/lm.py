@@ -38,19 +38,10 @@ def main(config):
         dist.barrier()
     print("Finish Training!")
     print("Begin to validate!")
-    trainer_output = trainer.validate()
-    if "ppl" in config.task.metric_names:
-        print(
-            "The validation loss is {:.4f} and validation ppl is {:.4f}".format(
-                trainer_output["loss"], trainer_output["ppl"]
-            )
-        )
-    elif "acc" in config.task.metric_names:
-        print(
-            "The validation loss is {:.4f} and validation acc is {:.2f}".format(
-                trainer_output["loss"], trainer_output["acc"]
-            )
-        )
+    loss, metrics = trainer.validate()
+    print("the validation loss is {:.4f}".format(loss))
+    for k, v in metrics.items():
+        print("metric {} is {:.4f}".format(k, v))
     if gpu_id in [-1, 0] and config.wandb_use:
         wandb.finish()
 

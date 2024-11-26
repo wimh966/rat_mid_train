@@ -24,10 +24,8 @@ class LMHead(Base):
         self.num_length = num_length # 0 means all, 1 means the last, ...
 
     def forward(self, input: torch.Tensor):
-        if self.num_length != -1:
+        if self.num_length > 0:
             input = input[..., -self.num_length:,:]
-        if input.shape[-2] == 1:
-            input = input.squeeze(-2)
         lm_logits = self.lm_head(input)
         return lm_logits
 

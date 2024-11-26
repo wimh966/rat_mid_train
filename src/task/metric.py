@@ -74,13 +74,10 @@ def soft_cross_entropy(logits, y, label_smoothing=0.0):
 
 
 @metric_registry.register()
-def accuracy(logits, y):
+def acc(logits, y):
     logits = logits.view(-1, logits.shape[-1])
-    if y.numel() > logits.shape[0]:
-        # Mixup leads to this case: use argmax class
-        y = y.argmax(dim=-1)
     y = y.view(-1)
-    return torch.eq(torch.argmax(logits, dim=-1), y).float().mean()
+    return torch.eq(torch.argmax(logits, dim=-1), y).float().mean() * 100.0
 
 
 @metric_registry.register()
@@ -184,22 +181,11 @@ def mae(outs, y, len_batch=None):
         return F.l1_loss(outs_masked, y_masked)
 
 
-"""Metrics that can depend on the loss."""
-
 
 @metric_registry.register()
-def loss(x, y, loss_fn):
-    """Metric that just returns the loss function.
-
-    This metric may be useful because the training loss may add extra regularization (e.g. weight decay implemented as L2 penalty), while adding this as a metric skips the additional losses
-    """
-    return loss_fn(x, y)
-
-
-@metric_registry.register()
-def bpb(x, y, loss_fn):
+def bpb(loss):
     """Bits per byte (for image density estimation, speech generation, char LM)."""
-    return loss_fn(x, y) / math.log(2)
+    return loss / math.log(2)
 
 
 @metric_registry.register()

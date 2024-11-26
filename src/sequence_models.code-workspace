@@ -20,6 +20,9 @@
 		},
 		{
 			"path": "../../mamba_draw"
+		},
+		{
+			"path": "../../mamba-recall"
 		}
 	],
 	"settings": {

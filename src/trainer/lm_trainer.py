@@ -3,6 +3,7 @@ import numpy as np
 import time
 from tqdm import tqdm
 import torch
+from collections import defaultdict
 from typing import Union
 import torch.distributed as dist
 from . import trainer
@@ -33,7 +34,7 @@ class LMTrainer(trainer.Trainer):
     def build_dataloader(
         self,
     ):
-        if self.config.data._name_ == "icl_sythetics":
+        if self.config.data._name_ == "icl_synthetics":
             loader = util_config.instantiate(registry=data_registry, config=self.config.data)
             loader: ICLDataloader
             self.train_loader = loader.train_dataloader()
@@ -50,41 +51,35 @@ class LMTrainer(trainer.Trainer):
             )
 
     def forward(self, input_ids, labels):
-        acc = 0
         with torch.cuda.amp.autocast(enabled=True, dtype=torch.bfloat16):
             output = self.task_wrapper(input_ids=input_ids, seq_start=0, return_state=False)
-            if 'acc' in self.config.task.metric_names:
-                predictions = torch.argmax(output[0], dim=-1)
-                acc = (predictions == labels).sum()
             loss = self.task.get_loss(output[0], labels)
-        return {"loss": loss, "acc": acc}
+            metrics = self.task.get_metrics(loss, output[0], labels)
+        return loss, metrics
 
     @torch.no_grad()
     def validate(self):
         self.task_wrapper.eval()
         ddp_loss = torch.tensor(0.0).to(self.device)
         ddp_samples = torch.tensor(0.0).to(self.device)
-        ddp_acc = torch.tensor(0.0).to(self.device)
+        ddp_metrics = defaultdict(lambda: torch.tensor(0.0, device=self.device))
+
         for i, (inputs, labels, *extra_args) in enumerate(self.val_loader):
-            results = self.forward(inputs, labels)
-            loss = results["loss"]
-            acc = results["acc"]
-            if i % 100 == 0 and self.gpu_id in [-1, 0]:
-                print("the loss at batch {} is {}".format(i, loss.item()))
+            loss, metrics = self.forward(inputs, labels)
             ddp_loss += loss * inputs.shape[0]
             ddp_samples += inputs.shape[0]
-            ddp_acc += acc
+            for metric_name, metric_value in metrics.items():
+                ddp_metrics[metric_name] += metric_value * inputs.size(0)
+
         dist.all_reduce(ddp_loss, op=dist.ReduceOp.SUM)
         dist.all_reduce(ddp_samples, op=dist.ReduceOp.SUM)
-        dist.all_reduce(ddp_acc, op=dist.ReduceOp.SUM)
         val_loss = (ddp_loss / ddp_samples).item()
-        val_acc = (ddp_acc / ddp_samples).item() * 100
-        # TODO: turn it into metric calculation, and thus could move it into the global trainer
-        if self.config.task.metric_names[0] == "ppl":
-            val_ppl = math.exp(val_loss)
-        else:
-            val_ppl = 0
-        return {"loss": val_loss, "ppl": val_ppl, "acc": val_acc}
+        for m in ddp_metrics:
+            dist.all_reduce(ddp_metrics[m], op=dist.ReduceOp.SUM)
+            ddp_metrics[m] = (ddp_metrics[m] / ddp_samples).item()
+            if m in ["ppl"]:
+                ddp_metrics['ppl'] = math.exp(val_loss)
+        return val_loss, ddp_metrics
 
     def print_info(self, type="init"):
         if self.gpu_id not in [-1, 0]:
