@@ -14,6 +14,7 @@ class SwiGLU(nn.Module):
 
 # no _name_ here, all functions here
 registry.register("tanh", torch.tanh)
+registry.register("silu", torch.nn.SiLU())
 registry.register("relu", torch.relu)
 registry.register("gelu", torch.nn.GELU())
 registry.register("swiglu", SwiGLU())

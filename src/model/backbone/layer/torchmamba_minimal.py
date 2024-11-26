@@ -6,7 +6,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange, repeat
-from ....utils.registry import layer_registry, init_registry, draw_registry
+from ....utils.registry import layer_registry, init_registry, draw_registry, activation_registry
 from ....utils import config as util_config
 from ...base import Base
 
@@ -34,10 +34,8 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         expand=2,
         d_head=64,
         bias=False,
-        conv_bias=False,
         conv=False,
-        xbc_bias_list=["x", "B", "C"],
-        xbc_bias_type="plus1", # plus1, learnable
+        xbc_bias_type="plus1", # plus1, learnable, no, kernel
         out_gating=False,
         ssm_shortcut=False, # normal, ssm
         act_fn="tanh", # tanh, silu, relu
@@ -45,7 +43,6 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         chunk_size=256,
         init=None,
         conv_init=None,
-        norm_eps=1.0e-9,
         **kwargs,
     ):
         super().__init__()
@@ -61,73 +58,65 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         self.chunk_size = chunk_size
         self.bias = bias
         self.conv = conv
+        assert self.conv is False
+        self.xbc_bias_type = xbc_bias_type
+        self.out_gating = out_gating
+        self.ssm_shortcut = ssm_shortcut
         assert self.d_inner % self.d_head == 0
         self.num_head = self.d_inner // self.d_head
         self.init = init
         self.conv_init = conv_init
-        # in_proj first
-        in_proj = self.d_inner + 2 * self.d_state + self.num_head
-        if conv:
-            self.conv = conv
-            self.conv_weight = torch.nn.Parameter(torch.empty(in_proj, self.d_conv, **factory_kwargs))
-        if conv_bias:
-            self.conv_bias = torch.nn.Parameter(torch.empty(in_proj, **factory_kwargs))
-        else:
-            self.conv_bias = None
 
-        self.out_gating = out_gating
-        if self.out_gating:
-            in_proj = in_proj + self.d_inner
+        # in_proj first
+        xbc_proj = self.d_inner + 2 * self.d_state
+        in_proj = xbc_proj + self.num_head + (self.d_inner if self.out_gating else 0)
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
-        self.xbc_bias_type = xbc_bias_type
-        self.xbc_bias_list = xbc_bias_list
-        self.ssm_shortcut = ssm_shortcut
-        if act_fn == "silu":
-            self.act_fn = torch.nn.SiLU()
-        elif act_fn == "relu":
-            self.act_fn = torch.nn.ReLU()
-        elif act_fn == "tanh":
-            self.act_fn = torch.nn.Tanh()
-        else:
-            raise NotImplementedError
-        # outputs
-        self.input_norm = RMSNormGated(self.d_model, eps=norm_eps, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
-        self.extra_norm = extra_norm
-        if extra_norm:
-            self.norm = RMSNormGated(self.d_inner, eps=norm_eps, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs)
+        self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs)) if self.xbc_bias_type == "learnable" else None
+        self.act_fn = activation_registry[act_fn]
+
+        # outputs and norm
+        self.input_norm = RMSNormGated(self.d_model, eps=1.0e-9, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
+        self.extra_norm = RMSNormGated(self.d_inner, eps=1.0e-9, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
-        if self.conv_bias is not None:
+        if self.conv_bias:
             nn.init.uniform_(self.conv_bias, -0.5, 0.5)
-        if self.conv:
-            nn.init.uniform_(self.conv_weight, -0.5, 0.5)
 
-    def add_bias(self, x, B, C, g):
+    def add_bias_act_split(self, xBC):
         if self.xbc_bias_type == "learnable":
-            if "x" in self.xbc_bias_list:
-                x = x + self.conv_bias[: self.d_inner]
-            if "B" in self.xbc_bias_list:
-                B = B + self.conv_bias[self.d_inner: self.d_inner + self.d_state]
-            if "C" in self.xbc_bias_list:
-                C = C + self.conv_bias[self.d_inner + self.d_state: -self.num_head]
-            if "gate" in self.xbc_bias_list:
-                g = g + self.conv_bias[-self.num_head:]
+            xBC = xBC + self.conv_bias
         elif self.xbc_bias_type == "plus1":
-            if "x" in self.xbc_bias_list:
-                x = x + 1.0
-            if "B" in self.xbc_bias_list:
-                B = B + 1.0
-            if "C" in self.xbc_bias_list:
-                C = C + 1.0
-            if "gate" in self.xbc_bias_list:
-                g = g + 1.0
-        elif self.xbc_bias_type == "kernel":
-            B = torch.nn.functional.elu(B) + 1
-            C = torch.nn.functional.elu(C) + 1
-        return x, B, C, g
+            xBC = xBC + 1.0
+        elif self.xbc_bias_type == "kernel": # TODO: not sure about the act fn here
+            x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
+            B = torch.nn.functional.elu(B) + 1.0
+            C = torch.nn.functional.elu(C) + 1.0
+            return x, B, C
+        x, B, C = torch.split(self.act_fn(xBC), [self.d_inner, self.d_state, self.d_state], dim=-1)
+        return x, B, C
+
+    @torch.no_grad()
+    def before_ssm_draw(self, hidden_states, x, B, C, g, self_score):
+        if os.getenv("draw") == "true":
+            draw_registry.get("input").add_data(hidden_states)
+            draw_registry.get("x").add_data(x)
+            draw_registry.get("B").add_data(B)
+            draw_registry.get("C").add_data(C)
+            draw_registry.get("Bx").add_data(torch.einsum("balh,balp->balhp", B, x))
+            draw_registry.get("g").add_data(g)
+            draw_registry.get("score").add_data(1.0 - self_score)
+            draw_registry.get("C_grad_coeff_0").add_data(torch.einsum("balh,balp -> balh", B, x)[:, 0])
+            draw_registry.get("B_grad_coeff_0").add_data(torch.einsum("balh,balp -> balh", C, x)[:, 0])
+            draw_registry.get("x_grad_coeff_0").add_data(torch.einsum("balh,balh -> bal", B, C)[:, 0])
+
+    @torch.no_grad()
+    def after_ssm_draw(self, ssm_out, norm_out):
+        if os.getenv("draw") == "true":
+            draw_registry.get("CABx").add_data(ssm_out)
+            draw_registry.get("norm").add_data(norm_out)
 
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
@@ -135,41 +124,17 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         hidden_states = self.input_norm(hidden_states)
         seq_len = hidden_states.shape[-2]
         num_chunk = seq_len // self.chunk_size
-        if self.out_gating:
-            zxBCg = self.in_proj(hidden_states)
-            z, xBCg = torch.split(zxBCg, [self.d_inner, self.d_inner + 2 * self.d_state + self.num_head], dim=-1)
-        else:
-            xBCg = self.in_proj(hidden_states)
-            z = None
-        if self.conv:
-            xBCg = causal_conv1d_fn(xBCg.transpose(-1, -2), self.conv_weight, None, None).transpose(-1, -2)
-        x, B, C, g = torch.split(xBCg, [self.d_inner, self.d_state, self.d_state, self.num_head], dim=-1)
-        x, B, C, g = self.add_bias(x, B, C, g)
-        x, B, C = [self.act_fn(m) for m in (x, B, C)]
-        if self.ssm_shortcut:
-            shortcut = x
+        zxBCg = self.in_proj(hidden_states)
+        z, xBC, g = torch.split(zxBCg, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head], dim=-1)
+        x, B, C = self.add_bias_act_split(xBC)
+        shortcut = x
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
         score = rearrange(torch.sigmoid(g), "b (c l) a -> b a c l", c=num_chunk)
         self_score = 1.0 - score
         self_score[..., 0, 0] = 1.0
         score = torch.log(score + 1e-9)
-        if os.getenv("draw") == "true":
-            with torch.no_grad():
-                draw_registry.get("input").add_data(hidden_states)
-                draw_registry.get("x").add_data(x)
-                draw_registry.get("B").add_data(B)
-                draw_registry.get("C").add_data(C)
-                draw_registry.get("Bx").add_data(torch.einsum("balh,balp->balhp", B, x))
-                draw_registry.get("g").add_data(g)
-                draw_registry.get("score").add_data(1.0 - self_score)
-                draw_registry.get("C_grad_coeff_0").add_data(torch.einsum("balh,balp -> balh", B, x)[:, 0])
-                draw_registry.get("B_grad_coeff_0").add_data(torch.einsum("balh,balp -> balh", C, x)[:, 0])
-                draw_registry.get("x_grad_coeff_0").add_data(torch.einsum("balh,balh -> bal", B, C)[:, 0])
-                draw_registry.get("B_grad_coeff_1").add_data(torch.einsum("balh,balp -> balh", C[..., 1:, :], x[..., :-1, :])[:, 0])
-                draw_registry.get("x_grad_coeff_1").add_data(torch.einsum("balh,balh -> bal", B[..., :-1, :], C[..., 1:, :])[:, 0])
-                draw_registry.get("B_grad_coeff_2").add_data(torch.einsum("balh,balp -> balh", C[..., 2:, :], x[..., :-2, :])[:, 0])
-                draw_registry.get("x_grad_coeff_2").add_data(torch.einsum("balh,balh -> bal", B[..., :-2, :], C[..., 2:, :])[:, 0])
 
+        self.before_ssm_draw(hidden_states, x, B, C, g, self_score)
         x, B, C = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C)]  # head format
         x = x * self_score.unsqueeze(-1)  # (b a c l h)
         score_segsum_intra = torch.exp(segsum(score))
@@ -189,18 +154,11 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         out = intra_out + inter_out
         out = rearrange(out, "b a c l p -> b (c l) (a p)")
 
-        if os.getenv("draw") == "true":
-            with torch.no_grad():
-                draw_registry.get("CABx").add_data(out)
-        if self.ssm_shortcut:
-            out = out + shortcut
-        if self.extra_norm:
-            out = self.norm(out, z)
-        if os.getenv("draw") == "true":
-            with torch.no_grad():
-                draw_registry.get("norm").add_data(out)
-        out = self.out_proj(out) + block_shortcut
-        return out, None
+        out = out + shortcut if self.ssm_shortcut else out
+        norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm else out
+        final_out = self.out_proj(norm_out) + block_shortcut
+        self.after_ssm_draw(out, norm_out)
+        return final_out, None
 
     def step(self, hidden_states, state=None, **kwargs):
         pass

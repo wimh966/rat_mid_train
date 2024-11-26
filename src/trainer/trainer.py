@@ -91,7 +91,7 @@ class Trainer:
         if self.gpu_id != -1:
             self.task_wrapper = torch.nn.parallel.DistributedDataParallel(
                 self.task, device_ids=[self.local_rank], output_device=self.local_rank,
-                find_unused_parameters=True)  # we use self.task to show information, but task_wrapper for training and inference
+                find_unused_parameters=False)  # we use self.task to show information, but task_wrapper for training and inference
         self.set_logging()
         self.print_info()
 
