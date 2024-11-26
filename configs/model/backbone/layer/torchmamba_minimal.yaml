@@ -9,7 +9,7 @@ out_gating: false
 conv: false
 xbc_bias_type: "no"
 ssm_shortcut: false
-extra_norm: false
+extra_norm: true
 act_fn: silu
 chunk_size: 256
 norm_eps: 1.0e-9

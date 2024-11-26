@@ -82,7 +82,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
-        if self.conv_bias:
+        if self.conv_bias is not None:
             nn.init.uniform_(self.conv_bias, -0.5, 0.5)
 
     def add_bias_act_split(self, xBC):
@@ -155,7 +155,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         out = rearrange(out, "b a c l p -> b (c l) (a p)")
         out = out + shortcut if self.ssm_shortcut else out
 
-        norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm else out
+        norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
         final_out = self.out_proj(norm_out) + block_shortcut
         self.after_ssm_draw(out, norm_out)
         return final_out, None
