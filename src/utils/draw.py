@@ -27,7 +27,7 @@ class DrawData:
         self.step = 0
 
     def cac_info(self, y: torch.Tensor):
-        threshold = 1e-6
+        threshold = 1.0e-5
         return {
             "mean": [y.mean().item()],
             "std": [y.std().item()],
