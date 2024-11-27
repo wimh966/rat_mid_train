@@ -4,6 +4,7 @@ from .mamba import WrapMamba2
 from .torchmamba import TorchMamba2
 from .torchmamba_simple import TorchMambaSimple
 from .torchmamba_minimal import TorchMambaMinimal
+from .torchmamba_reducedstate import TorchMambaReducedState
 from .rnn import TorchRNN
 from .hybrid import Hybrid
 from .hybrid_simple import HybridSimple
