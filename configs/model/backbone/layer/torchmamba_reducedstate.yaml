@@ -1,6 +1,7 @@
 _name_: torchmamba_reducedstate
 d_model: ${model.backbone.d_model}
 d_state: 128
+k_channel: ${.d_state}
 d_conv: 4
 expand: 2
 d_head: 64

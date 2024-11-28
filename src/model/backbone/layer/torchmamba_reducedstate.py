@@ -163,6 +163,8 @@ class TorchMambaReducedState(Base):  # attention + ln + residual connection
             xBC = xBC + self.conv_bias
         elif self.xbc_bias_type == "plus1":
             xBC = xBC + 1.0
+        elif self.xbc_bias_type == "no":
+            pass
         else:
             raise NotImplementedError
         return xBC
@@ -172,7 +174,7 @@ class TorchMambaReducedState(Base):  # attention + ln + residual connection
         if self.BC_design == "rope":
             rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
             cos, sin = rotary_pos_emb
-            C, B = apply_rotary_pos_emb(torch.ones(seq_len, self.d_state), torch.ones(seq_len, self.d_state), cos, sin) # (b a l h)
+            C, B = apply_rotary_pos_emb(torch.ones_like(cos[0,0]), torch.ones_like(sin[0,0]), cos[0,0], sin[0,0]) # (b a l h)
         elif self.BC_design == "guassian":
             normal_dist = torch.distributions.Normal(loc=0.0, scale=self.d_state ** -0.25)
             B = repeat(torch.arange(1, seq_len + 1, 1).cuda(), "t -> t e", e=self.d_state) # (l h)
@@ -180,8 +182,10 @@ class TorchMambaReducedState(Base):  # attention + ln + residual connection
             ed_list = 1.0 - st_list
             B = st_list + (B - 1) / ((seq_len - 1)) * (ed_list - st_list)
             B = normal_dist.icdf(B)
+            C = B
         else:
             raise NotImplementedError
+
         return B.to(xdtype), C.to(xdtype)
 
     @torch.no_grad()
@@ -211,7 +215,7 @@ class TorchMambaReducedState(Base):  # attention + ln + residual connection
         seq_len = hidden_states.shape[-2]
         num_chunk = seq_len // self.chunk_size
         zxBCg = self.in_proj(hidden_states)
-        z, xBC, g = torch.split(zxBCg, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head], dim=-1)
+        z, xBC, g = torch.split(zxBCg, [self.d_inner if self.out_gating else 0, self.d_inner, self.num_head if self.gating_design != "attention" else self.d_head], dim=-1)
         x = self.conv_bias_act(xBC)
         shortcut = x
         B, C = self.get_BC(seq_len, x.dtype, **kwargs)
