@@ -32,8 +32,6 @@ model:
       _name_: torch
   embedding:
     embd_drop: 0.1
-    pos_emb:
-      _name_: empty
     init:
       _name_: fixed
       initializer_range: 0.02
