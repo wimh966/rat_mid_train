@@ -54,7 +54,7 @@ class TorchMambaReducedState(Base):  # attention + ln + residual connection
         act_fn="tanh", # tanh, silu, relu
         extra_norm=False, # extra normalization
         gating_design="rnn",
-        BC_design="rope", # learnable, rope, gaussian
+        BC_design="rope", # learnable, rope, gaussian, plus1
         chunk_size=256,
         init=None,
         conv_init=None,
@@ -183,9 +183,13 @@ class TorchMambaReducedState(Base):  # attention + ln + residual connection
             B = st_list + (B - 1) / ((seq_len - 1)) * (ed_list - st_list)
             B = normal_dist.icdf(B)
             C = B
+        elif self.BC_design == "one":
+            rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
+            cos, sin = rotary_pos_emb
+            B = torch.ones(cos[0,0]).cuda()
+            C = torch.ones(sin[0,0]).cuda()
         else:
             raise NotImplementedError
-
         return B.to(xdtype), C.to(xdtype)
 
     @torch.no_grad()
