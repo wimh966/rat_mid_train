@@ -186,8 +186,8 @@ class TorchMambaReducedState(Base):  # attention + ln + residual connection
         elif self.BC_design == "one":
             rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
             cos, sin = rotary_pos_emb
-            B = torch.ones(cos[0,0]).cuda()
-            C = torch.ones(sin[0,0]).cuda()
+            C = torch.ones(cos[0,0]).cuda()
+            B = torch.ones(sin[0,0]).cuda()
         else:
             raise NotImplementedError
         return B.to(xdtype), C.to(xdtype)
