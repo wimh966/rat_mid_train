@@ -134,7 +134,7 @@ class TorchMambaReducedState(Base):  # attention + ln + residual connection
     def get_gating_score_chunk(self, g: torch.Tensor, num_chunk: int, x: torch.Tensor):
         if self.gating_design == "mamba2":
             dt = nn.functional.softplus(g + self.dt_bias) # (b l a)
-            dt = rearrange(dt, "b (c l) a -> b a c l", a=self.num_head, c=num_chunk)
+            dt = rearrange(dt, "b (c l) a -> b a c l", c=num_chunk)
             # dA and x
             score = dt * (-torch.exp(self.log_A).unsqueeze(-1).unsqueeze(-1))
             self_score = dt
@@ -167,6 +167,7 @@ class TorchMambaReducedState(Base):  # attention + ln + residual connection
             pass
         else:
             raise NotImplementedError
+        xBC = self.act_fn(xBC)
         return xBC
 
     @torch.no_grad()

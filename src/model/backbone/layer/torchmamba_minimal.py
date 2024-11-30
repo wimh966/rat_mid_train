@@ -22,19 +22,6 @@ def segsum(x: torch.Tensor):  # produce sum in the manner (]
     return x_segsum
 
 
-def rotate_half(x):
-    """Rotates half the hidden dims of the input."""
-    x1 = x[..., : x.shape[-1] // 2]
-    x2 = x[..., x.shape[-1] // 2 :]
-    return torch.cat((-x2, x1), dim=-1)
-
-
-def apply_rotary_pos_emb(q, k, cos, sin): # cos and sin has been taken out based on the position ids
-    q_embed = (q * cos) + (rotate_half(q) * sin)
-    k_embed = (k * cos) + (rotate_half(k) * sin)
-    return q_embed, k_embed
-
-
 # remove conv
 @layer_registry.register("torchmamba_minimal")
 class TorchMambaMinimal(Base):  # attention + ln + residual connection
@@ -133,7 +120,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
     def get_gating_score_chunk(self, g: torch.Tensor, num_chunk: int, x: torch.Tensor):
         if self.gating_design == "mamba2":
             dt = nn.functional.softplus(g + self.dt_bias) # (b l a)
-            dt = rearrange(dt, "b (c l) a -> b a c l", a=self.num_head, c=num_chunk)
+            dt = rearrange(dt, "b (c l) a -> b a c l", c=num_chunk)
             # dA and x
             score = dt * (-torch.exp(self.log_A).unsqueeze(-1).unsqueeze(-1))
             self_score = dt
@@ -155,7 +142,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
             raise NotImplementedError
         return score, self_score
 
-    def conv_bias_act_split(self, xBC, **kwargs):
+    def conv_bias_act_split(self, xBC):
         if self.conv:
             xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, None, None).transpose(-1, -2)
         if self.xbc_bias_type == "learnable":
@@ -168,15 +155,6 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
             C = torch.nn.functional.elu(C) + 1.0
             return x, B, C
         x, B, C = torch.split(self.act_fn(xBC), [self.d_inner, self.d_state, self.d_state], dim=-1)
-        if self.post_BC == "rope":
-            rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
-            cos, sin = rotary_pos_emb
-            B, C = apply_rotary_pos_emb(B.unsqueeze(1), C.unsqueeze(1), cos, sin) # (b a l h)
-            B = B.squeeze(1).to(x.dtype)
-            C = C.squeeze(1).to(x.dtype)
-        elif self.post_BC == "dropout":
-            B = F.dropout(B, p=0.2)
-            C = F.dropout(C, p=0.2)
         return x, B, C
 
     @torch.no_grad()
@@ -207,7 +185,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         num_chunk = seq_len // self.chunk_size
         zxBCg = self.in_proj(hidden_states)
         z, xBC, g = torch.split(zxBCg, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head], dim=-1)
-        x, B, C = self.conv_bias_act_split(xBC, **kwargs)
+        x, B, C = self.conv_bias_act_split(xBC)
         shortcut = x
         score, self_score = self.get_gating_score_chunk(g, num_chunk, x)
         # ssm
@@ -215,7 +193,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         x = x * self_score.unsqueeze(-1)  # (b a c l h)
         score_segsum_intra = torch.exp(segsum(score))
         score_cumsum = torch.cumsum(score, dim=-1) # (b a c l)
-        intra_out = torch.einsum("baclt,bacth -> baclh", score_segsum_intra, x)
+        intra_out = torch.einsum("baclt,bactp -> baclp", score_segsum_intra, x)
         # inter-chunk
         state_intra = intra_out[..., -1, :] # (b a c p)
         state_intra = F.pad(state_intra, (0, 0, 1, 0)) 
