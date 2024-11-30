@@ -199,7 +199,41 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
             draw_registry.get("CABx").add_data(ssm_out)
             draw_registry.get("norm").add_data(norm_out)
 
+    def forward_woBC(self, hidden_states, return_state=False, **kwargs):
+        assert return_state is False
+        block_shortcut = hidden_states
+        hidden_states = self.input_norm(hidden_states)
+        seq_len = hidden_states.shape[-2]
+        num_chunk = seq_len // self.chunk_size
+        zxBCg = self.in_proj(hidden_states)
+        z, xBC, g = torch.split(zxBCg, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head], dim=-1)
+        x, B, C = self.conv_bias_act_split(xBC, **kwargs)
+        shortcut = x
+        score, self_score = self.get_gating_score_chunk(g, num_chunk, x)
+        # ssm
+        x = rearrange(x, "b (c l) (a h) -> b a c l h", c=num_chunk, a=self.num_head) # head format
+        x = x * self_score.unsqueeze(-1)  # (b a c l h)
+        score_segsum_intra = torch.exp(segsum(score))
+        score_cumsum = torch.cumsum(score, dim=-1) # (b a c l)
+        intra_out = torch.einsum("baclt,bacth -> baclh", score_segsum_intra, x)
+        # inter-chunk
+        state_intra = intra_out[..., -1, :] # (b a c p)
+        state_intra = F.pad(state_intra, (0, 0, 1, 0)) 
+        score_segsum_inter = segsum(F.pad(score_cumsum[..., -1], (1, 0)))
+        all_state = torch.einsum("bazc,bacp->bazp", torch.exp(score_segsum_inter), state_intra)
+        state = all_state[:, :, :-1]  # (b a z p)
+        final_state = all_state[:, :, -1]
+        inter_out = torch.einsum("bacl,bacp -> baclp", torch.exp(score_cumsum), state)
+        out = intra_out + inter_out
+        out = rearrange(out, "b a c l p -> b (c l) (a p)")
+        out = out + shortcut if self.ssm_shortcut else out
+        norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
+        final_out = self.out_proj(norm_out) + block_shortcut
+        return final_out, None
+
     def forward(self, hidden_states, return_state=False, **kwargs):
+        if self.d_state == 0:
+            return self.forward_woBC(hidden_states, return_state, **kwargs)
         assert return_state is False
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
