@@ -31,6 +31,9 @@ def rotate_half(x):
 
 def apply_rotary_pos_emb(q, k, cos, sin): # cos and sin has been taken out based on the position ids
     q_embed = (q * cos) + (rotate_half(q) * sin)
+    if len(k.shape) == 5: # (b a c l h)
+        cos = rearrange(cos, "b a (c l) h -> b a c l h", c=k.shape[-3])
+        sin = rearrange(sin, "b a (c l) h -> b a c l h", c=k.shape[-3])
     k_embed = (k * cos) + (rotate_half(k) * sin)
     return q_embed, k_embed
 
@@ -181,9 +184,6 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
             draw_registry.get("norm").add_data(norm_out)
 
     def forward_woBC(self, hidden_states, return_state=False, **kwargs):
-        pass
-
-    def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
@@ -191,7 +191,53 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
         num_chunk = seq_len // self.chunk_size
         zxBCgbq = self.in_proj(hidden_states)
         z, xBC, g, bq = torch.split(zxBCgbq, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head, self.d_head], dim=-1)
-        x = self.conv_bias_act_split(xBC)
+        x, B, C = self.conv_bias_act_split(xBC)
+        shortcut = x
+        x, B, C, bq = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C, bq), (self.num_head, 1, 1, 1))]  # head format
+
+        score, self_score = self.get_gating_score_chunk(g, num_chunk, x)
+        self.before_ssm_draw(hidden_states, x, B, C, g, self_score)
+        # ssm
+        x, B, C = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C)]  # head format
+        x = x * self_score.unsqueeze(-1)  # (b a c l h)
+        score_segsum_intra = torch.exp(segsum(score))
+        # intra-chunk
+        intra_out = torch.einsum("baclt,bactp -> baclp", score_segsum_intra, x)
+
+        rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
+        cos, sin = rotary_pos_emb
+        bq_rope, x_rope = apply_rotary_pos_emb(bq, x, cos, sin) # (b a l h)
+        bq_rope = bq_rope.to(hidden_states.dtype)
+        x_rope = x_rope.to(hidden_states.dtype)
+        bk = torch.einsum("baclt, bactp -> baclp", score_segsum_intra, x_rope)
+        inter_score = torch.einsum("balp, bacp -> balc", bq_rope, bk[..., -1, :])
+        mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
+        mask = repeat(mask, "... k -> ... e k", e=self.chunk_size)
+        mask = rearrange(mask, "a b c -> (a b) c")
+        inter_score.masked_fill_(~mask, -torch.inf)  # (b a l c)
+        intra_score = torch.einsum("balp, balp -> bal", bq_rope, rearrange(bk, "b a c l p -> b a (c l) p"))
+        chunk_score = F.softmax(torch.cat([inter_score, intra_score.unsqueeze(-1)],
+                                dim=-1), dim=-1, dtype=torch.float32).to("cuda")
+        inter_out = torch.einsum("balc, bacp -> balp", chunk_score[..., :-1], intra_out[..., -1, :])
+        out = inter_out + chunk_score[..., -1].unsqueeze(-1) * rearrange(intra_out, "b a c l p -> b a (c l) p")
+        out = rearrange(out, "b a l p -> b l (a p)")
+        out = out + shortcut if self.ssm_shortcut else out
+        norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
+        final_out = self.out_proj(norm_out) + block_shortcut
+        self.after_ssm_draw(out, norm_out)
+        return final_out, None
+
+    def forward(self, hidden_states, return_state=False, **kwargs):
+        if self.d_state == 0:
+            return self.forward_woBC(hidden_states, return_state, **kwargs)
+        assert return_state is False
+        block_shortcut = hidden_states
+        hidden_states = self.input_norm(hidden_states)
+        seq_len = hidden_states.shape[-2]
+        num_chunk = seq_len // self.chunk_size
+        zxBCgbq = self.in_proj(hidden_states)
+        z, xBC, g, bq = torch.split(zxBCgbq, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head, self.d_head], dim=-1)
+        x, B, C = self.conv_bias_act_split(xBC)
         shortcut = x
         x, B, C, bq = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C, bq), (self.num_head, 1, 1, 1))]  # head format
 
@@ -216,18 +262,18 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
         bq_rope = bq_rope.to(hidden_states.dtype)
         x_rope = x_rope.to(hidden_states.dtype)
         bk = torch.einsum("baclt, bactp -> baclp", score_segsum_intra, x_rope)
-        inter_score = torch.einsum("balp, bacp -> balc", bq, bk[..., -1, :])
-        mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device=bq.device), diagonal=-1)
+        inter_score = torch.einsum("balp, bacp -> balc", bq_rope, bk[..., -1, :])
+        mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
         mask = repeat(mask, "... k -> ... e k", e=self.chunk_size)
         mask = rearrange(mask, "a b c -> (a b) c")
         inter_score.masked_fill_(~mask, -torch.inf)  # (b a l c)
-        intra_score = torch.einsum("balp, balp -> bal", bq, rearrange(bk, "b a c l p -> b a (c l) p"))
+        intra_score = torch.einsum("balp, balp -> bal", bq_rope, rearrange(bk, "b a c l p -> b a (c l) p"))
         chunk_score = F.softmax(torch.cat([inter_score, intra_score.unsqueeze(-1)],
-                                dim=-1), dim=-1, dtype=torch.float32).to(bq.dtype)
+                                dim=-1), dim=-1, dtype=torch.float32).to("cuda")
         inter_out = torch.einsum("balh, balc, bachp -> balp", rearrange(C,
                                  "b a c l h -> b a (c l) h"), chunk_score[..., :-1], state_per_chunk)
-        out = inter_out + chunk_score[..., -1].unsqueeze(-1) * intra_out
-        out = rearrange(out, "b a c l p -> b (c l) (a p)")
+        out = inter_out + chunk_score[..., -1].unsqueeze(-1) * rearrange(intra_out, "b a c l p -> b a (c l) p")
+        out = rearrange(out, "b a l p -> b l (a p)")
         out = out + shortcut if self.ssm_shortcut else out
         norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
         final_out = self.out_proj(norm_out) + block_shortcut

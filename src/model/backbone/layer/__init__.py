@@ -7,6 +7,7 @@ from .torchmamba_minimal import TorchMambaMinimal
 from .torchmamba_reducedstate import TorchMambaReducedState
 from .rnn import TorchRNN
 from .hybrid import Hybrid
+from .minimal_hybrid import MinimalHybrid
 from .hybrid_simple import HybridSimple
 from ...base import Identity
 from ....utils.registry import layer_registry
