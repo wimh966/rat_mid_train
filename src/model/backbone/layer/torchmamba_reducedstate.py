@@ -213,13 +213,13 @@ class TorchMambaReducedState(Base):  # attention + ln + residual connection
         hidden_states = self.input_norm(hidden_states)
         seq_len = hidden_states.shape[-2]
         num_chunk = seq_len // self.chunk_size
-        zxBCg = self.in_proj(hidden_states)
-        z, xBC, g = torch.split(zxBCg, [self.d_inner if self.out_gating else 0, self.d_inner, self.num_head if self.gating_design != "attention" else self.d_head], dim=-1)
-        x = self.conv_bias_act(xBC)
+        zxg = self.in_proj(hidden_states)
+        z, x, g = torch.split(zxg, [self.d_inner if self.out_gating else 0, self.d_inner, self.num_head if self.gating_design != "attention" else self.d_head], dim=-1)
+        x = self.conv_bias_act(x)
         shortcut = x
         score, self_score = self.get_gating_score_chunk(g, num_chunk, x)
         # ssm
-        x = rearrange(x, "b a (c l) h -> b a c l h", c=num_chunk) # head format
+        x = rearrange(x, "b (c l) (a h) -> b a c l h", c=num_chunk, a=self.num_head) # head format
         x = x * self_score.unsqueeze(-1)  # (b a c l h)
         score_segsum_intra = torch.exp(segsum(score))
         score_cumsum = torch.cumsum(score, dim=-1) # (b a c l)
@@ -227,7 +227,7 @@ class TorchMambaReducedState(Base):  # attention + ln + residual connection
         # inter-chunk
         score_segsum_chunkend = score_cumsum[..., -1:] - torch.cumsum(score, dim=-1) # (b a c l)
         state_intra = torch.einsum("bacl,baclp -> bacp", torch.exp(score_segsum_chunkend), x) # (b a c h p)
-        state_intra = F.pad(state_intra, (0, 0, 0, 0, 1, 0)) 
+        state_intra = F.pad(state_intra, (0, 0, 1, 0)) 
         score_segsum_inter = segsum(F.pad(score_cumsum[..., -1], (1, 0)))
         all_state = torch.einsum("bazc,bacp->bazp", torch.exp(score_segsum_inter), state_intra)
         state = all_state[:, :, :-1]  # (b a z p)
