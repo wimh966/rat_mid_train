@@ -225,8 +225,7 @@ class TorchMambaReducedState(Base):  # attention + ln + residual connection
         score_cumsum = torch.cumsum(score, dim=-1) # (b a c l)
         intra_out = torch.einsum("baclt,bacth -> baclh", score_segsum_intra, x)
         # inter-chunk
-        score_segsum_chunkend = score_cumsum[..., -1:] - torch.cumsum(score, dim=-1) # (b a c l)
-        state_intra = torch.einsum("bacl,baclp -> bacp", torch.exp(score_segsum_chunkend), x) # (b a c h p)
+        state_intra = intra_out[..., -1, :] # (b a c p)
         state_intra = F.pad(state_intra, (0, 0, 1, 0)) 
         score_segsum_inter = segsum(F.pad(score_cumsum[..., -1], (1, 0)))
         all_state = torch.einsum("bazc,bacp->bazp", torch.exp(score_segsum_inter), state_intra)
