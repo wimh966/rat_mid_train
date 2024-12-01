@@ -31,14 +31,46 @@ def rotate_half(x):
 
 def apply_rotary_pos_emb(q, k, cos, sin): # cos and sin has been taken out based on the position ids
     q_embed = (q * cos) + (rotate_half(q) * sin)
-    if len(k.shape) == 5: # (b a c l h)
-        cos = rearrange(cos, "b a (c l) h -> b a c l h", c=k.shape[-3])
-        sin = rearrange(sin, "b a (c l) h -> b a c l h", c=k.shape[-3])
     k_embed = (k * cos) + (rotate_half(k) * sin)
     return q_embed, k_embed
 
 
-# remove conv
+class MultiHeadRMSNormGated(nn.Module):
+
+    def __init__(self, num_heads, head_dim, eps=1e-8):
+        """
+        Multi-head RMSNorm: Each head has its own RMSNorm parameters.
+        
+        Args:
+            num_heads (int): Number of attention heads.
+            head_dim (int): Dimension of each head.
+            eps (float): Small value to avoid division by zero.
+        """
+        super(MultiHeadRMSNormGated, self).__init__()
+        self.num_heads = num_heads
+        self.head_dim = head_dim
+        self.eps = eps
+        
+        # Each head gets its own gamma (learnable parameter for scaling)
+        self.gamma = nn.Parameter(torch.ones(num_heads, head_dim))  # Shape: (H, D)
+
+    def forward(self, x, z=None):
+        """
+        Args:
+            x (Tensor): Input tensor of shape (B, H, L, D)
+        
+        Returns:
+            Tensor: Output tensor of shape (B, H, L, D) after RMSNorm.
+        """
+        if z is not None:
+            x = x * torch.sigmoid(z)
+        # Compute RMS along the feature dimension (D)
+        rms = torch.sqrt(torch.mean(x**2, dim=-1, keepdim=True) + self.eps)  # Shape: (B, L, H, 1)
+        # Normalize and apply per-head scaling
+        # Broadcast gamma from (H, D) -> (B, H, C, L, D)
+        return x / rms * self.gamma.unsqueeze(0).unsqueeze(-2).unsqueeze(-2)
+
+
 @layer_registry.register("minimal_hybrid")
 class MinimalHybrid(Base):  # attention + ln + residual connection
 
@@ -94,7 +126,7 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
 
         # outputs and norm
         self.input_norm = RMSNormGated(self.d_model, eps=1.0e-9, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
-        self.extra_norm = RMSNormGated(self.d_inner, eps=1.0e-9, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs) if extra_norm else None
+        self.extra_norm = MultiHeadRMSNormGated(self.num_head, self.d_head) if extra_norm else None
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
@@ -134,7 +166,7 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
     def get_gating_score_chunk(self, g: torch.Tensor, num_chunk: int, x: torch.Tensor):
         if self.gating_design == "mamba2":
             dt = nn.functional.softplus(g + self.dt_bias) # (b l a)
-            dt = rearrange(dt, "b (c l) a -> b a c l", a=self.num_head, c=num_chunk)
+            dt = rearrange(dt, "b (c l) a -> b a c l", c=num_chunk)
             # dA and x
             score = dt * (-torch.exp(self.log_A).unsqueeze(-1).unsqueeze(-1))
             self_score = dt
@@ -183,6 +215,13 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
             draw_registry.get("CABx").add_data(ssm_out)
             draw_registry.get("norm").add_data(norm_out)
 
+    def apply_rope(self, bq, x, **kwargs):
+        cos, sin= kwargs.get("rotary_pos_emb", None)
+        cos = rearrange(cos, "b a (c l) h -> b a c l h", c=bq.shape[-3])
+        sin = rearrange(sin, "b a (c l) h -> b a c l h", c=bq.shape[-3])
+        bq_rope, x_rope = apply_rotary_pos_emb(bq, x, cos, sin) # (b a l h)
+        return bq_rope.to(x.dtype), x_rope.to(x.dtype)
+
     def forward_woBC(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
         block_shortcut = hidden_states
@@ -192,38 +231,30 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
         zxBCgbq = self.in_proj(hidden_states)
         z, xBC, g, bq = torch.split(zxBCgbq, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head, self.d_head], dim=-1)
         x, B, C = self.conv_bias_act_split(xBC)
-        shortcut = x
-        x, B, C, bq = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C, bq), (self.num_head, 1, 1, 1))]  # head format
-
+        x, z, B, C, bq = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, z, B, C, bq), (self.num_head, self.num_head, 1, 1, 1))]  # head format
         score, self_score = self.get_gating_score_chunk(g, num_chunk, x)
+        shortcut = x  # (b a c l p)
         self.before_ssm_draw(hidden_states, x, B, C, g, self_score)
         # ssm
-        x, B, C = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C)]  # head format
         x = x * self_score.unsqueeze(-1)  # (b a c l h)
         score_segsum_intra = torch.exp(segsum(score))
-        # intra-chunk
-        intra_out = torch.einsum("baclt,bactp -> baclp", score_segsum_intra, x)
-
-        rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
-        cos, sin = rotary_pos_emb
-        bq_rope, x_rope = apply_rotary_pos_emb(bq, x, cos, sin) # (b a l h)
-        bq_rope = bq_rope.to(hidden_states.dtype)
-        x_rope = x_rope.to(hidden_states.dtype)
-        bk = torch.einsum("baclt, bactp -> baclp", score_segsum_intra, x_rope)
-        inter_score = torch.einsum("balp, bacp -> balc", bq_rope, bk[..., -1, :])
-        mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
-        mask = repeat(mask, "... k -> ... e k", e=self.chunk_size)
-        mask = rearrange(mask, "a b c -> (a b) c")
-        inter_score.masked_fill_(~mask, -torch.inf)  # (b a l c)
-        intra_score = torch.einsum("balp, balp -> bal", bq_rope, rearrange(bk, "b a c l p -> b a (c l) p"))
-        chunk_score = F.softmax(torch.cat([inter_score, intra_score.unsqueeze(-1)],
-                                dim=-1), dim=-1, dtype=torch.float32).to("cuda")
-        inter_out = torch.einsum("balc, bacp -> balp", chunk_score[..., :-1], intra_out[..., -1, :])
-        out = inter_out + chunk_score[..., -1].unsqueeze(-1) * rearrange(intra_out, "b a c l p -> b a (c l) p")
-        out = rearrange(out, "b a l p -> b l (a p)")
-        out = out + shortcut if self.ssm_shortcut else out
+        # for each chunk/ block
+        intra_out = torch.einsum("baclt,bactp -> baclp", score_segsum_intra, x) # (b a c l p)
+        out = intra_out + shortcut if self.ssm_shortcut else intra_out
         norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
-        final_out = self.out_proj(norm_out) + block_shortcut
+
+        # cross blocks/ chunks
+        bq_rope, x_rope = self.apply_rope(bq, x, **kwargs)
+        bk = torch.einsum("baclt, bactp -> baclp", score_segsum_intra, x_rope)
+        chunk_score = torch.einsum("bazlp, bacp -> bazlc", bq_rope, bk[..., -1, :])
+        mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
+        chunk_score = chunk_score.transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3) # (b a z l c)
+        chunk_score = torch.cat([chunk_score, torch.einsum("bazlp, bazlp -> bazl", bq_rope, bk).unsqueeze(-1)], dim=-1)
+        chunk_score = F.softmax(chunk_score, dim=-1, dtype=torch.float32).to(x.dtype) # (b a z l c+1)
+        chunk_inter_out = torch.einsum("bazlc, bacp -> bazlp", chunk_score[..., :-1], norm_out[..., -1, :])
+        out = chunk_inter_out + chunk_score[..., -1].unsqueeze(-1) * norm_out # (b a z l p)
+        out = rearrange(out, "b a z l p -> b (z l) (a p)")
+        final_out = self.out_proj(out) + block_shortcut
         self.after_ssm_draw(out, norm_out)
         return final_out, None
 
@@ -238,45 +269,30 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
         zxBCgbq = self.in_proj(hidden_states)
         z, xBC, g, bq = torch.split(zxBCgbq, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head, self.d_head], dim=-1)
         x, B, C = self.conv_bias_act_split(xBC)
-        shortcut = x
-        x, B, C, bq = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C, bq), (self.num_head, 1, 1, 1))]  # head format
-
+        x, z, B, C, bq = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, z, B, C, bq), (self.num_head, self.num_head, 1, 1, 1))]  # head format
         score, self_score = self.get_gating_score_chunk(g, num_chunk, x)
+        shortcut = x  # (b a c l p)
         self.before_ssm_draw(hidden_states, x, B, C, g, self_score)
         # ssm
-        x, B, C = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C)]  # head format
         x = x * self_score.unsqueeze(-1)  # (b a c l h)
         score_segsum_intra = torch.exp(segsum(score))
-        score_cumsum = torch.cumsum(score, dim=-1) # (b a c l)
-        # intra-chunk
+        # for each chunk/ block
         attn_map = torch.einsum("baclh,bacth,baclt->baclt", C, B, score_segsum_intra)
         intra_out = torch.einsum("baclt,bacth -> baclh", attn_map, x)
-        # inter-chunk
-        score_segsum_chunkend = score_cumsum[..., -1:] - torch.cumsum(score, dim=-1)  # (b a c l)
-        state_per_chunk = torch.einsum(
-            "baclh,bacl,baclp -> bachp", B, torch.exp(score_segsum_chunkend), x)  # (b a c h p)
-
-        rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
-        cos, sin = rotary_pos_emb
-        bq_rope, x_rope = apply_rotary_pos_emb(bq, x, cos, sin) # (b a l h)
-        bq_rope = bq_rope.to(hidden_states.dtype)
-        x_rope = x_rope.to(hidden_states.dtype)
-        bk = torch.einsum("baclt, bactp -> baclp", score_segsum_intra, x_rope)
-        inter_score = torch.einsum("balp, bacp -> balc", bq_rope, bk[..., -1, :])
-        mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
-        mask = repeat(mask, "... k -> ... e k", e=self.chunk_size)
-        mask = rearrange(mask, "a b c -> (a b) c")
-        inter_score.masked_fill_(~mask, -torch.inf)  # (b a l c)
-        intra_score = torch.einsum("balp, balp -> bal", bq_rope, rearrange(bk, "b a c l p -> b a (c l) p"))
-        chunk_score = F.softmax(torch.cat([inter_score, intra_score.unsqueeze(-1)],
-                                dim=-1), dim=-1, dtype=torch.float32).to("cuda")
-        inter_out = torch.einsum("balh, balc, bachp -> balp", rearrange(C,
-                                 "b a c l h -> b a (c l) h"), chunk_score[..., :-1], state_per_chunk)
-        out = inter_out + chunk_score[..., -1].unsqueeze(-1) * rearrange(intra_out, "b a c l p -> b a (c l) p")
-        out = rearrange(out, "b a l p -> b l (a p)")
-        out = out + shortcut if self.ssm_shortcut else out
+        out = intra_out + shortcut if self.ssm_shortcut else intra_out
         norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
-        final_out = self.out_proj(norm_out) + block_shortcut
+
+        bq_rope, x_rope = self.apply_rope(bq, x, **kwargs)
+        bk = torch.einsum("baclt, bactp -> baclp", score_segsum_intra, x_rope)
+        chunk_score = torch.einsum("bazlp, bacp -> bazlc", bq_rope, bk[..., -1, :])
+        mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
+        chunk_score = chunk_score.transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3) # (b a z l c)
+        chunk_score = torch.cat([chunk_score, torch.einsum("bazlp, bazlp -> bazl", bq_rope, bk).unsqueeze(-1)], dim=-1)
+        chunk_score = F.softmax(chunk_score, dim=-1, dtype=torch.float32).to(x.dtype) # (b a z l c+1)
+        chunk_inter_out = torch.einsum("bazlc, bacp -> bazlp", chunk_score[..., :-1], norm_out[..., -1, :])
+        out = chunk_inter_out + chunk_score[..., -1].unsqueeze(-1) * norm_out # (b a z l p)
+        out = rearrange(out, "b a z l p -> b (z l) (a p)")
+        final_out = self.out_proj(out) + block_shortcut
         self.after_ssm_draw(out, norm_out)
         return final_out, None
 
