@@ -123,10 +123,9 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
         self.conv_bias = torch.nn.Parameter(torch.empty(xBC_proj, **factory_kwargs)) if self.xbc_bias_type == "learnable" else None
         self.conv_weight = torch.nn.Parameter(torch.empty(xBC_proj, self.d_conv, **factory_kwargs)) if self.conv else None
         self.act_fn = activation_registry[act_fn]
-
         # outputs and norm
         self.input_norm = RMSNormGated(self.d_model, eps=1.0e-9, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
-        self.extra_norm = MultiHeadRMSNormGated(self.num_head, self.d_head) if extra_norm else None
+        self.extra_norm = RMSNormGated(self.d_inner, eps=1.0e-9, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
@@ -231,19 +230,17 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
         zxBCgbq = self.in_proj(hidden_states)
         z, xBC, g, bq = torch.split(zxBCgbq, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head, self.d_head], dim=-1)
         x, B, C = self.conv_bias_act_split(xBC)
-        x, z, B, C, bq = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, z, B, C, bq), (self.num_head, self.num_head, 1, 1, 1))]  # head format
+        shortcut = x 
+        x, B, C, bq = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, B, C, bq), (self.num_head, 1, 1, 1))]  # head format
         score, self_score = self.get_gating_score_chunk(g, num_chunk, x)
-        shortcut = x  # (b a c l p)
         self.before_ssm_draw(hidden_states, x, B, C, g, self_score)
         # ssm
         x = x * self_score.unsqueeze(-1)  # (b a c l h)
         score_segsum_intra = torch.exp(segsum(score))
         # for each chunk/ block
         intra_out = torch.einsum("baclt,bactp -> baclp", score_segsum_intra, x) # (b a c l p)
-        out = intra_out + shortcut if self.ssm_shortcut else intra_out
-        norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
 
-        # cross blocks/ chunks
+        # # cross blocks/ chunks
         bq_rope, x_rope = self.apply_rope(bq, x, **kwargs)
         bk = torch.einsum("baclt, bactp -> baclp", score_segsum_intra, x_rope)
         chunk_score = torch.einsum("bazlp, bacp -> bazlc", bq_rope, bk[..., -1, :])
@@ -253,7 +250,10 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
         chunk_score = F.softmax(chunk_score, dim=-1, dtype=torch.float32).to(x.dtype) # (b a z l c+1)
         chunk_inter_out = torch.einsum("bazlc, bacp -> bazlp", chunk_score[..., :-1], norm_out[..., -1, :])
         out = chunk_inter_out + chunk_score[..., -1].unsqueeze(-1) * norm_out # (b a z l p)
-        out = rearrange(out, "b a z l p -> b (z l) (a p)")
+        out = rearrange(intra_out, "b a z l p -> b (z l) (a p)")
+        out = out + shortcut if self.ssm_shortcut else out
+        norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
+
         final_out = self.out_proj(out) + block_shortcut
         self.after_ssm_draw(out, norm_out)
         return final_out, None
@@ -269,7 +269,7 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
         zxBCgbq = self.in_proj(hidden_states)
         z, xBC, g, bq = torch.split(zxBCgbq, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head, self.d_head], dim=-1)
         x, B, C = self.conv_bias_act_split(xBC)
-        x, z, B, C, bq = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, z, B, C, bq), (self.num_head, self.num_head, 1, 1, 1))]  # head format
+        x, B, C, bq = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, B, C, bq), (self.num_head, 1, 1, 1))]  # head format
         score, self_score = self.get_gating_score_chunk(g, num_chunk, x)
         shortcut = x  # (b a c l p)
         self.before_ssm_draw(hidden_states, x, B, C, g, self_score)
@@ -289,6 +289,7 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
         chunk_score = chunk_score.transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3) # (b a z l c)
         chunk_score = torch.cat([chunk_score, torch.einsum("bazlp, bazlp -> bazl", bq_rope, bk).unsqueeze(-1)], dim=-1)
         chunk_score = F.softmax(chunk_score, dim=-1, dtype=torch.float32).to(x.dtype) # (b a z l c+1)
+        # note that norm out is not right here. You should correct it.
         chunk_inter_out = torch.einsum("bazlc, bacp -> bazlp", chunk_score[..., :-1], norm_out[..., -1, :])
         out = chunk_inter_out + chunk_score[..., -1].unsqueeze(-1) * norm_out # (b a z l p)
         out = rearrange(out, "b a z l p -> b (z l) (a p)")
