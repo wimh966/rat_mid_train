@@ -1,9 +1,11 @@
 import torch.nn as nn
 import torch
+from causal_conv1d import causal_conv1d_fn
 from einops import rearrange, repeat
 from typing import Tuple
 from flash_attn import flash_attn_func
-from ....utils.registry import layer_registry, norm_registry
+from ....utils.registry import layer_registry, init_registry, draw_registry, activation_registry, norm_registry
+from ....utils import config as util_config
 from ...base import Base
 
 
@@ -74,9 +76,12 @@ class Attention(Base):  # use rmsnorm directly
         num_q_heads,
         num_kv_heads,
         bias=False,
+        conv=False, 
+        out_gating=False,
         ln="identity",
         attn_drop=0.0,
         init: dict = None,
+        conv_init: dict=None,
         **kwargs,
     ):
         super().__init__()
@@ -86,51 +91,31 @@ class Attention(Base):  # use rmsnorm directly
         assert self.d_attn % self.num_q_heads == 0
         self.head_dim = self.d_attn // self.num_q_heads
         self.num_kv_heads = num_kv_heads
+        self.conv = conv
+        self.out_gating = out_gating
+        self.init = init
+        self.conv_init = conv_init
         factory_kwargs = {
             "device": kwargs.get("device", "cuda"),
             "dtype": kwargs.get("dtype", torch.float32),
         }
-        if kwargs.get("qk_conv", False):
-            self.qk_conv = nn.Conv1d(
-                self.d_model,
-                self.d_model,
-                kernel_size=kwargs["kernel_size"],
-                padding=kwargs["kernel_size"] - 1,
-                groups=self.d_model,
-            )
-            self.qk_conv_silu = nn.SiLU()
-            self.qk_linear = nn.Linear(
-                self.d_model,
-                (self.num_q_heads + self.num_kv_heads) * self.head_dim,
-                bias=bias,
-                **factory_kwargs,
-            )
-            self.v_linear = nn.Linear(
-                self.d_model,
-                self.num_kv_heads * self.head_dim,
-                bias=bias,
-                **factory_kwargs,
-            )
-        else:
-            self.qk_conv = None
-            self.qkv_linear = nn.Linear(
-                self.d_model,
-                (self.num_q_heads + 2 * self.num_kv_heads) * self.head_dim,
-                bias=bias,
-                **factory_kwargs,
-            )
-        if kwargs.get("o_gate", False):
-            self.o_gate = nn.Linear(
-                self.d_model, self.d_attn, bias=bias, **factory_kwargs
-            )
-        else:
-            self.o_gate = None
-        self.o_linear = nn.Linear(
-            self.d_attn, self.d_model, bias=bias, **factory_kwargs
-        )
+        qkv_proj = (self.num_q_heads + self.num_kv_heads * 2) * self.head_dim
+        in_proj = qkv_proj + (self.d_attn if self.out_gating else 0)
+        self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
+        if self.conv:
+            self.conv_bias = torch.nn.Parameter(torch.empty(qkv_proj, **factory_kwargs))
+            self.conv_weight = torch.nn.Parameter(torch.empty(qkv_proj, 4, **factory_kwargs))
+
+        self.o_linear = nn.Linear(self.d_attn, self.d_model, bias=bias, **factory_kwargs)
         self.ln = norm_registry[ln](self.d_model)  # only support pre-normalization here
         self.dropout = nn.Dropout(attn_drop)
         self.apply(lambda module: self._init_weights(module=module, init_config=init))
+
+    def _init_weights(self, module, init_config):
+        super()._init_weights(module, init_config)
+        if self.conv:
+            init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
+            init_func(self.conv_weight, self.conv_bias)
 
     def forward(
         self,
@@ -142,41 +127,26 @@ class Attention(Base):  # use rmsnorm directly
         bs, seq_len, _ = hidden_states.shape
         shortcut = hidden_states
         ln_out = self.ln(shortcut)
-
-        if self.qk_conv is not None:
-            qk_conv_out = self.qk_conv(ln_out.transpose(-1, -2))[
-                ..., :seq_len
-            ].transpose(-1, -2)
-            qk_out = self.qk_linear(self.qk_conv_silu(qk_conv_out))
-            q_out = qk_out[..., : (self.num_q_heads * self.head_dim)]
-            k_out = qk_out[..., (self.num_q_heads * self.head_dim) :]
-            v_out = self.v_linear(ln_out)
-        else:
-            qkv_out = self.qkv_linear(ln_out)
-            q_out = qkv_out[..., : (self.num_q_heads * self.head_dim)]
-            kv_out = qkv_out[..., (self.num_q_heads * self.head_dim) :]
-            k_out, v_out = kv_out.chunk(2, -1)
+        zqkv = self.in_proj(hidden_states)
+        z, qkv = torch.split(zqkv, [self.d_attn if self.out_gating else 0, (self.num_q_heads + 2 * self.num_kv_heads) * self.head_dim], dim=-1) # (blp)
+        qkv = causal_conv1d_fn(qkv.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2) if self.conv else qkv
+        q_out, k_out, v_out = torch.split(qkv, [self.num_q_heads * self.head_dim, self.num_kv_heads * self.head_dim, self.num_kv_heads * self.head_dim], dim=-1)
         q_out, k_out, v_out = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((q_out, k_out, v_out), (self.num_q_heads, self.num_kv_heads, self.num_kv_heads))]  # head format
         rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
         if rotary_pos_emb is not None:
             cos, sin = rotary_pos_emb
             q_out, k_out = apply_rotary_pos_emb(q_out, k_out, cos, sin)
-        q_out = q_out.to(v_out.dtype)
-        k_out = k_out.to(v_out.dtype)
+            q_out = q_out.to(v_out.dtype)
+            k_out = k_out.to(v_out.dtype)
         if return_state:
             kv_state = torch.stack(
                 [k_out.clone().detach(), v_out.clone().detach()]
             )  # (num_of_states, B, L, kv_heads, head_dim)
 
-        attention_out = flash_attn_func(q_out, k_out, v_out, causal=True).reshape(
-            bs, seq_len, self.d_attn
-        )
-        if self.o_gate is not None:
-            output_gate = torch.sigmoid(self.o_gate(ln_out))
-            attention_out = attention_out * output_gate
+        attention_out = flash_attn_func(q_out, k_out, v_out, causal=True).reshape(bs, seq_len, self.d_attn)
+        attention_out = attention_out * torch.sigmoid(z) if self.out_gating else attention_out
         attention_out = self.o_linear(attention_out)
         hidden_states = self.dropout(attention_out) + shortcut
-
         return hidden_states, kv_state if return_state else None
 
     def step(
