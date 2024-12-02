@@ -22,6 +22,19 @@ def segsum(x: torch.Tensor):  # produce sum in the manner (]
     return x_segsum
 
 
+def rotate_half(x):
+    """Rotates half the hidden dims of the input."""
+    x1 = x[..., : x.shape[-1] // 2]
+    x2 = x[..., x.shape[-1] // 2 :]
+    return torch.cat((-x2, x1), dim=-1)
+
+
+def apply_rotary_pos_emb(q, k, cos, sin): # cos and sin has been taken out based on the position ids
+    q_embed = (q * cos) + (rotate_half(q) * sin)
+    k_embed = (k * cos) + (rotate_half(k) * sin)
+    return q_embed, k_embed
+
+
 # remove conv
 @layer_registry.register("torchmamba_minimal")
 class TorchMambaMinimal(Base):  # attention + ln + residual connection
@@ -117,7 +130,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         else:
             raise NotImplementedError
 
-    def get_gating_score_chunk(self, g: torch.Tensor, num_chunk: int, x: torch.Tensor):
+    def get_gating_score_chunk(self, g: torch.Tensor, num_chunk: int, x: torch.Tensor, **kwargs):
         if self.gating_design == "mamba2":
             dt = nn.functional.softplus(g + self.dt_bias) # (b l a)
             dt = rearrange(dt, "b (c l) a -> b a c l", c=num_chunk)
@@ -130,9 +143,11 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
             self_score[..., 0, 0] = 1.0
             score = torch.log(score + 1e-9)
         elif self.gating_design == "attention":
+            cos, sin = kwargs.get("rotary_pos_emb", None)
             q = rearrange(g, "b l (a h) -> b a l h", a=1)
-            self_score = torch.einsum("balh,balh->bal", q, x)
-            prev_score = torch.einsum("balh,balh->bal", q, torch.roll(x, shifts=1, dims=-2))
+            q_rope, x_rope = apply_rotary_pos_emb(q, x, cos, sin) # (b a l h)
+            self_score = torch.einsum("balh,balh->bal", q_rope, x_rope)
+            prev_score = torch.einsum("balh,balh->bal", q_rope, torch.roll(x_rope, shifts=1, dims=-2))
             score = F.softmax(torch.stack([prev_score, self_score], dim=-1), dim=-1, dtype=torch.float32).to(q.dtype)
             score = rearrange(score, "b a (c l) h -> b a c l h", c=num_chunk)
             self_score = score[..., -1] # (b a c l)
@@ -187,9 +202,10 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         z, xBC, g = torch.split(zxBCg, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head], dim=-1)
         x, B, C = self.conv_bias_act_split(xBC)
         shortcut = x
-        score, self_score = self.get_gating_score_chunk(g, num_chunk, x)
         # ssm
-        x = rearrange(x, "b (c l) (a h) -> b a c l h", c=num_chunk, a=self.num_head) # head format
+        x = rearrange(x, "b l (a h) -> b a l h", a=self.num_head)
+        score, self_score = self.get_gating_score_chunk(g, num_chunk, x, **kwargs)
+        x = rearrange(x, "b a (c l) h -> b a c l h", c=num_chunk)
         x = x * self_score.unsqueeze(-1)  # (b a c l h)
         score_segsum_intra = torch.exp(segsum(score))
         score_cumsum = torch.cumsum(score, dim=-1) # (b a c l)
@@ -219,12 +235,10 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         num_chunk = seq_len // self.chunk_size
         zxBCg = self.in_proj(hidden_states)
         z, xBC, g = torch.split(zxBCg, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state, self.num_head if self.gating_design != "attention" else self.d_head], dim=-1)
-        x, B, C = self.conv_bias_act_split(xBC, **kwargs)
+        x, B, C = self.conv_bias_act_split(xBC)
         shortcut = x
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
-
-        score, self_score = self.get_gating_score_chunk(g, num_chunk, x)
-
+        score, self_score = self.get_gating_score_chunk(g, num_chunk, x, **kwargs)
         self.before_ssm_draw(hidden_states, x, B, C, g, self_score)
         # ssm
         x, B, C = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C)]  # head format
