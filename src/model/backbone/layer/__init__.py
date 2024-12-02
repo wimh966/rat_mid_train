@@ -5,6 +5,7 @@ from .torchmamba import TorchMamba2
 from .torchmamba_simple import TorchMambaSimple
 from .torchmamba_minimal import TorchMambaMinimal
 from .torchmamba_reducedstate import TorchMambaReducedState
+from .hybrid_attention_score import HybridAttentionScore
 from .rnn import TorchRNN
 from .hybrid import Hybrid
 from .minimal_hybrid import MinimalHybrid
