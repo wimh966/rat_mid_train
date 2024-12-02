@@ -1,9 +1,9 @@
 import torch.nn as nn
 import torch
 from causal_conv1d import causal_conv1d_fn
-from einops import rearrange, repeat
+from einops import rearrange
 from typing import Tuple
-from flash_attn import flash_attn_func
+import torch.nn.functional as F
 from ....utils.registry import layer_registry, init_registry, draw_registry, activation_registry, norm_registry
 from ....utils import config as util_config
 from ...base import Base
@@ -72,9 +72,9 @@ class Attention(Base):  # use rmsnorm directly
     def __init__(
         self,
         d_model,
-        d_attn,
         num_q_heads,
         num_kv_heads,
+        d_head=64,
         bias=False,
         conv=False, 
         out_gating=False,
@@ -86,11 +86,10 @@ class Attention(Base):  # use rmsnorm directly
     ):
         super().__init__()
         self.d_model = d_model
-        self.d_attn = d_attn
+        self.d_head = d_head
         self.num_q_heads = num_q_heads
-        assert self.d_attn % self.num_q_heads == 0
-        self.head_dim = self.d_attn // self.num_q_heads
         self.num_kv_heads = num_kv_heads
+        self.d_attn = max(self.num_q_heads, self.num_kv_heads) * self.d_head
         self.conv = conv
         self.out_gating = out_gating
         self.init = init
@@ -99,7 +98,7 @@ class Attention(Base):  # use rmsnorm directly
             "device": kwargs.get("device", "cuda"),
             "dtype": kwargs.get("dtype", torch.float32),
         }
-        qkv_proj = (self.num_q_heads + self.num_kv_heads * 2) * self.head_dim
+        qkv_proj = (self.num_q_heads + self.num_kv_heads * 2) * self.d_head
         in_proj = qkv_proj + (self.d_attn if self.out_gating else 0)
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
         if self.conv:
@@ -126,11 +125,11 @@ class Attention(Base):  # use rmsnorm directly
         hidden_states = hidden_states.contiguous()
         bs, seq_len, _ = hidden_states.shape
         shortcut = hidden_states
-        ln_out = self.ln(shortcut)
-        zqkv = self.in_proj(hidden_states)
-        z, qkv = torch.split(zqkv, [self.d_attn if self.out_gating else 0, (self.num_q_heads + 2 * self.num_kv_heads) * self.head_dim], dim=-1) # (blp)
+        ln_out = self.ln(hidden_states)
+        zqkv = self.in_proj(ln_out)
+        z, qkv = torch.split(zqkv, [self.d_attn if self.out_gating else 0, (self.num_q_heads + 2 * self.num_kv_heads) * self.d_head], dim=-1) # (blp)
         qkv = causal_conv1d_fn(qkv.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2) if self.conv else qkv
-        q_out, k_out, v_out = torch.split(qkv, [self.num_q_heads * self.head_dim, self.num_kv_heads * self.head_dim, self.num_kv_heads * self.head_dim], dim=-1)
+        q_out, k_out, v_out = torch.split(qkv, [self.num_q_heads * self.d_head, self.num_kv_heads * self.d_head, self.num_kv_heads * self.d_head], dim=-1)
         q_out, k_out, v_out = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((q_out, k_out, v_out), (self.num_q_heads, self.num_kv_heads, self.num_kv_heads))]  # head format
         rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
         if rotary_pos_emb is not None:
@@ -143,7 +142,9 @@ class Attention(Base):  # use rmsnorm directly
                 [k_out.clone().detach(), v_out.clone().detach()]
             )  # (num_of_states, B, L, kv_heads, head_dim)
 
-        attention_out = flash_attn_func(q_out, k_out, v_out, causal=True).reshape(bs, seq_len, self.d_attn)
+        qk_out = torch.einsum("balp, batp -> balt", q_out, k_out)
+        qk_out = F.softmax(qk_out, dim=-1, dtype=torch.float32).to(q_out.dtype)
+        attention_out = rearrange(torch.einsum("balt, batp -> balp", qk_out, v_out), "b a l p -> b l (a p)")
         attention_out = attention_out * torch.sigmoid(z) if self.out_gating else attention_out
         attention_out = self.o_linear(attention_out)
         hidden_states = self.dropout(attention_out) + shortcut
@@ -152,51 +153,7 @@ class Attention(Base):  # use rmsnorm directly
     def step(
         self, hidden_states, state=None, **kwargs
     ):  # return the state of the current step [num_states, B, 1, ...]
-        hidden_states = hidden_states.contiguous()
-        bs, seq_len, _ = hidden_states.shape
-        shortcut = hidden_states
-        ln_out = self.ln(hidden_states)
-        if self.qk_conv is not None:
-            qk_conv_out = self.qk_conv(ln_out.transpose(-1, -2))[
-                ..., :seq_len
-            ].transpose(-1, -2)
-            qk_out = self.qk_linear(self.qk_conv_silu(qk_conv_out))
-            q_out = qk_out[..., : (self.num_q_heads * self.head_dim)]
-            k_out = qk_out[..., (self.num_q_heads * self.head_dim) :]
-            v_out = self.v_linear(ln_out)
-        else:
-            qkv_out = self.qkv_linear(ln_out)
-            q_out = qkv_out[..., : (self.num_q_heads * self.head_dim)]
-            kv_out = qkv_out[..., (self.num_q_heads * self.head_dim) :]
-            k_out, v_out = kv_out.chunk(2, -1)
-
-        q_out = q_out.reshape(bs, seq_len, self.num_q_heads, self.head_dim)
-        k_out = k_out.reshape(bs, seq_len, self.num_kv_heads, self.head_dim)
-        v_out = v_out.reshape(bs, seq_len, self.num_kv_heads, self.head_dim)
-
-        rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
-        if rotary_pos_emb is not None:
-            cos, sin = rotary_pos_emb
-            q_out, k_out = apply_rotary_pos_emb(q_out, k_out, cos, sin)
-        new_state = torch.stack(
-            [k_out.clone().detach(), v_out.clone().detach()]
-        )  # (num_of_states, B, L, kv_heads, head_dim)
-        if state is not None:
-            k_out = torch.cat([state[0], k_out], dim=1)
-            v_out = torch.cat([state[1], v_out], dim=1)
-
-        attention_out = flash_attn_func(q_out, k_out, v_out, causal=True).reshape(
-            bs, seq_len, self.d_attn
-        )  # not using kv cache function should be enough here, might be slow compared to doing updating, rotary, ... all in one step
-
-        if self.o_gate is not None:
-            output_gate = torch.sigmoid(self.o_gate(ln_out))
-            attention_out = attention_out * output_gate
-
-        # TODO: fuse updating, rotary for generation phase into one operation (flash_attn_kv_cache_func) to be faster
-        attention_out = self.o_linear(attention_out)
-        hidden_states = self.dropout(attention_out) + shortcut
-        return hidden_states, new_state
+        pass
 
     def nflops(self, bs, seq_len):
         attn_qo = 2 * bs * seq_len * self.d_attn * self.d_model
@@ -226,7 +183,7 @@ class Attention(Base):  # use rmsnorm directly
         return (
             model_config._name_
             + "a"
-            + f"{model_config.d_attn}"
+            + f"{model_config.d_head}"
             + "nq"
             + f"{model_config.num_q_heads}"
             + "nkv"

@@ -28,9 +28,8 @@ model:
     d_model: 256
     bias: false
     seq_cell:
-      d_attn: 512
-      num_q_heads: 8
-      num_kv_heads: 1
+      num_q_heads: 1
+      num_kv_heads: 8
       conv: false
       out_gating: false
     num_layers: 4
