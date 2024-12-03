@@ -113,7 +113,6 @@ class HybridAttentionScore(Base):  # attention + ln + residual connection
         last_score = torch.einsum("baclp,baclp->bacl", q_rope, torch.roll(x_rope, shifts=1, dims=-2)).index_fill(-1, torch.tensor([0]).cuda(), -torch.inf)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
         inter_score = torch.einsum("bazlp,bacp->bazlc", q_rope, x_rope[..., -1, :]).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3) # (b a z l c)
-
         # intra_score
         stacked_score = torch.stack([last_score, self_score], dim=-1)
         intra_score = F.softmax(stacked_score, dim=-1, dtype=torch.float32).to(x.dtype)

@@ -233,7 +233,6 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
         shortcut = x 
         x, B, C, bq = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, B, C, bq), (self.num_head, 1, 1, 1))]  # head format
         score, self_score = self.get_gating_score_chunk(g, num_chunk, x)
-        self.before_ssm_draw(hidden_states, x, B, C, g, self_score)
         # ssm
         x = x * self_score.unsqueeze(-1)  # (b a c l h)
         score_segsum_intra = torch.exp(segsum(score))
@@ -255,7 +254,6 @@ class MinimalHybrid(Base):  # attention + ln + residual connection
         norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
 
         final_out = self.out_proj(out) + block_shortcut
-        self.after_ssm_draw(out, norm_out)
         return final_out, None
 
     def forward(self, hidden_states, return_state=False, **kwargs):
