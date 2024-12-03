@@ -88,8 +88,8 @@ class Attention(Base):  # use rmsnorm directly
         self.d_model = d_model
         self.d_head = d_head
         self.num_q_heads = num_q_heads
-        self.num_kv_heads = num_kv_heads
-        self.d_attn = max(self.num_q_heads, self.num_kv_heads) * self.d_head
+        self.num_kv_heads = num_kv_heads  # kv shared
+        self.d_attn = self.num_q_heads * d_head
         self.conv = conv
         self.out_gating = out_gating
         self.init = init
@@ -101,6 +101,7 @@ class Attention(Base):  # use rmsnorm directly
         qkv_proj = (self.num_q_heads + self.num_kv_heads * 2) * self.d_head
         in_proj = qkv_proj + (self.d_attn if self.out_gating else 0)
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
+        self.scaling = self.d_head ** (-0.5)
         if self.conv:
             self.conv_bias = torch.nn.Parameter(torch.empty(qkv_proj, **factory_kwargs))
             self.conv_weight = torch.nn.Parameter(torch.empty(qkv_proj, 4, **factory_kwargs))
@@ -141,8 +142,8 @@ class Attention(Base):  # use rmsnorm directly
             kv_state = torch.stack(
                 [k_out.clone().detach(), v_out.clone().detach()]
             )  # (num_of_states, B, L, kv_heads, head_dim)
-
-        qk_out = torch.einsum("balp, batp -> balt", q_out, k_out)
+        mask = torch.tril(torch.ones(seq_len, seq_len, dtype=torch.bool, device="cuda"), diagonal=0)
+        qk_out = torch.einsum("balp, batp -> balt", q_out, k_out * self.scaling).masked_fill(~mask, -torch.inf)
         qk_out = F.softmax(qk_out, dim=-1, dtype=torch.float32).to(q_out.dtype)
         attention_out = rearrange(torch.einsum("balt, batp -> balp", qk_out, v_out), "b a l p -> b l (a p)")
         attention_out = attention_out * torch.sigmoid(z) if self.out_gating else attention_out
