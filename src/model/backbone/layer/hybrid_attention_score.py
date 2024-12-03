@@ -79,7 +79,7 @@ class HybridAttentionScore(Base):  # attention + ln + residual connection
         self.init = init
         self.conv_init = conv_init
         # in_proj first
-        xbc_proj = self.d_inner + 2 * self.d_state + self.d_head
+        xbc_proj = self.d_inner * 2 + 2 * self.d_state + self.d_head
         in_proj = xbc_proj + (self.d_inner if self.out_gating else 0)
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
         self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs)) if self.xbc_bias_type == "learnable" else None
@@ -119,19 +119,19 @@ class HybridAttentionScore(Base):  # attention + ln + residual connection
         inter_score = F.softmax(torch.cat([inter_score, stacked_score], dim=-1), dim=-1, dtype=torch.float32).to(x.dtype) # (b a z l c+1)
         return (intra_score[..., 0], intra_score[..., 1]), (inter_score[..., : -2], inter_score[..., -2], inter_score[..., -1])
 
-    def conv_bias_act_split(self, xBCq):
+    def conv_bias_act_split(self, xBCkq):
         if self.conv:
-            xBCq = causal_conv1d_fn(xBCq.transpose(-1, -2), self.conv_weight, None, None).transpose(-1, -2)
+            xBCkq = causal_conv1d_fn(xBCkq.transpose(-1, -2), self.conv_weight, None, None).transpose(-1, -2)
         if self.xbc_bias_type == "learnable":
-            xBCq = xBCq + self.conv_bias
+            xBCkq = xBCkq + self.conv_bias
         elif self.xbc_bias_type == "plus1":
-            xBCq = xBCq + 1.0
+            xBCkq = xBCkq + 1.0
         elif self.xbc_bias_type == "no":
             pass
         else:
             raise NotImplementedError
-        x, B, C, q = torch.split(self.act_fn(xBCq), [self.d_inner, self.d_state, self.d_state, self.d_head], dim=-1)
-        return x, B, C, q
+        x, B, C, k, q = torch.split(self.act_fn(xBCkq), [self.d_inner, self.d_state, self.d_state, self.d_inner, self.d_head], dim=-1)
+        return x, B, C, k, q
 
     def forward_woBC(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
@@ -139,13 +139,13 @@ class HybridAttentionScore(Base):  # attention + ln + residual connection
         hidden_states = self.input_norm(hidden_states)
         seq_len = hidden_states.shape[-2]
         num_chunk = seq_len // self.chunk_size
-        zxBCq = self.in_proj(hidden_states)
-        z, xBCq = torch.split(zxBCq, [self.d_inner if self.out_gating else 0, self.d_inner + 2 * self.d_state + self.d_head], dim=-1)
-        x, B, C, q = self.conv_bias_act_split(xBCq)
+        zxBCkq = self.in_proj(hidden_states)
+        z, xBCkq = torch.split(zxBCkq, [self.d_inner if self.out_gating else 0, self.d_inner * 2 + 2 * self.d_state + self.d_head], dim=-1)
+        x, B, C, k, q = self.conv_bias_act_split(xBCkq)
         shortcut = x
         # ssm
-        x, B, C, q = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, B, C, q), (self.num_head, 1, 1, 1))]  # head format
-        intra_score, inter_score = self.get_score(x, q, **kwargs)
+        x, B, C, k, q = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, B, C, k, q), (self.num_head, 1, 1, self.num_head, 1))]  # head format
+        intra_score, inter_score = self.get_score(k, q, **kwargs)
         x = x * intra_score[1].unsqueeze(-1)  # (b a c l h)
         score = torch.log(intra_score[0] + 1e-9)
         score_segsum_intra = torch.exp(segsum(score))
