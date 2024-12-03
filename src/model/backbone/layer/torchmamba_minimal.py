@@ -48,13 +48,11 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         d_head=64,
         bias=False,
         conv=False,
-        xbc_bias_type="plus1", # plus1, learnable, no, kernel
         out_gating=False,
+        act_fn="silu", # silu, None
         ssm_shortcut=False, # normal, ssm
-        act_fn="tanh", # tanh, silu, relu
         extra_norm=False, # extra normalization
         gating_design="rnn",
-        post_BC="no", # rope, dropout
         chunk_size=256,
         init=None,
         conv_init=None,
@@ -73,7 +71,6 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         self.chunk_size = chunk_size
         self.bias = bias
         self.conv = conv
-        self.xbc_bias_type = xbc_bias_type
         self.out_gating = out_gating
         self.ssm_shortcut = ssm_shortcut
         assert self.d_inner % self.d_head == 0
@@ -81,15 +78,15 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         self.init = init
         self.conv_init = conv_init
         self.gating_design = gating_design
-        self.post_BC = post_BC
+        self.act_fn = act_fn
         # in_proj first
         xbc_proj = self.d_inner + 2 * self.d_state
         in_proj = xbc_proj + (self.d_inner if self.out_gating else 0) + (self.num_head if self.gating_design != "attention" else self.d_head)
         self.prepare_gating(**factory_kwargs)
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
-        self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs)) if self.xbc_bias_type == "learnable" else None
-        self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs)) if self.conv else None
-        self.act_fn = activation_registry[act_fn]
+        if self.conv:
+            self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs))
+            self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
 
         # outputs and norm
         self.input_norm = RMSNormGated(self.d_model, eps=1.0e-9, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
@@ -99,10 +96,9 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
-        if self.conv_bias is not None:
-            nn.init.uniform_(self.conv_bias, -0.5, 0.5)
-        if self.conv_weight is not None:
-            nn.init.uniform_(self.conv_weight, -0.5, 0.5)
+        if self.conv:
+            init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
+            init_func(self.conv_weight, self.conv_bias)
 
     def prepare_gating(self, **factory_kwargs):
         if self.gating_design == "mamba2":
@@ -159,17 +155,8 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
 
     def conv_bias_act_split(self, xBC):
         if self.conv:
-            xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, None, None).transpose(-1, -2)
-        if self.xbc_bias_type == "learnable":
-            xBC = xBC + self.conv_bias
-        elif self.xbc_bias_type == "plus1":
-            xBC = xBC + 1.0
-        elif self.xbc_bias_type == "kernel": # TODO: not sure about the act fn here
-            x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
-            B = torch.nn.functional.elu(B) + 1.0
-            C = torch.nn.functional.elu(C) + 1.0
-            return x, B, C
-        x, B, C = torch.split(self.act_fn(xBC), [self.d_inner, self.d_state, self.d_state], dim=-1)
+            xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias, activation=self.act_fn).transpose(-1, -2)
+        x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
         return x, B, C
 
     @torch.no_grad()
