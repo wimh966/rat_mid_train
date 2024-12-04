@@ -3,10 +3,11 @@ d_model: ${model.backbone.d_model}
 attn_drop: ${model.backbone.dropout}
 ln: ${model.backbone.ln}
 bias: ${model.backbone.bias}
-num_q_heads: 12
-num_kv_heads: 12
-d_head: 64
-k_channel: ${.d_head}
+d_fake_qk: ${model.backbone.d_model}
+d_fake_v: ${model.backbone.d_model}  # all dimension
+num_head: 4 # shared number of heads
+shared_list: [], # default: not shared any of q, k, v
+k_channel: ${eval:.d_fake_qk // .num_head}
 conv: false  # width = 4
 out_gating: false
 init: ${model.backbone.init}

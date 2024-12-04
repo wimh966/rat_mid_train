@@ -72,9 +72,10 @@ class Attention(Base):  # use rmsnorm directly
     def __init__(
         self,
         d_model,
-        num_q_heads,
-        num_kv_heads,
-        d_head=64,
+        d_fake_qk, # all dimension 
+        d_fake_v,  # all dimension
+        num_head, # shared number of heads
+        shared_list=[], # default: not shared any of q, k, v
         bias=False,
         conv=False, 
         out_gating=False,
@@ -86,27 +87,33 @@ class Attention(Base):  # use rmsnorm directly
     ):
         super().__init__()
         self.d_model = d_model
-        self.d_head = d_head
-        self.num_q_heads = num_q_heads
-        self.num_kv_heads = num_kv_heads  # kv shared
-        self.d_attn = self.num_q_heads * d_head
+        self.num_head = num_head
+        self.shared_list = shared_list
+        self.d_fake_v = d_fake_v
+        self.d_fake_qk = d_fake_qk
+        assert "k" not in self.shared_list or "q" not in self.shared_list    
+        self.d_real_q = d_fake_qk if "q" not in self.shared_list else d_fake_qk // self.num_head
+        self.num_qhead = self.num_head if "q" not in self.shared_list else 1
+        self.d_real_k = d_fake_qk if "k" not in self.shared_list else d_fake_qk // self.num_head
+        self.num_khead = self.num_head if "k" not in self.shared_list else 1
+        self.d_real_v = d_fake_v if "v" not in self.shared_list else d_fake_v // self.num_head
+        self.num_vhead = self.num_head if "v" not in self.shared_list else 1
+
         self.conv = conv
         self.out_gating = out_gating
         self.init = init
         self.conv_init = conv_init
-        factory_kwargs = {
-            "device": kwargs.get("device", "cuda"),
-            "dtype": kwargs.get("dtype", torch.float32),
-        }
-        qkv_proj = (self.num_q_heads + self.num_kv_heads * 2) * self.d_head
-        in_proj = qkv_proj + (self.d_attn if self.out_gating else 0)
+        factory_kwargs = {"device": kwargs.get("device", "cuda"), "dtype": kwargs.get("dtype", torch.float32)}
+        qkv_proj = self.d_real_q + self.d_real_k + self.d_real_v
+        in_proj = qkv_proj + (d_fake_v if self.out_gating else 0)
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
-        self.scaling = self.d_head ** (-0.5)
+        self.scaling = (max(self.d_real_k, self.d_real_q) // self.num_head) ** (-0.5)
+
         if self.conv:
             self.conv_bias = torch.nn.Parameter(torch.empty(qkv_proj, **factory_kwargs))
             self.conv_weight = torch.nn.Parameter(torch.empty(qkv_proj, 4, **factory_kwargs))
 
-        self.o_linear = nn.Linear(self.d_attn, self.d_model, bias=bias, **factory_kwargs)
+        self.o_linear = nn.Linear(d_fake_v, self.d_model, bias=bias, **factory_kwargs)
         self.ln = norm_registry[ln](self.d_model)  # only support pre-normalization here
         self.dropout = nn.Dropout(attn_drop)
         self.apply(lambda module: self._init_weights(module=module, init_config=init))
@@ -128,20 +135,16 @@ class Attention(Base):  # use rmsnorm directly
         shortcut = hidden_states
         ln_out = self.ln(hidden_states)
         zqkv = self.in_proj(ln_out)
-        z, qkv = torch.split(zqkv, [self.d_attn if self.out_gating else 0, (self.num_q_heads + 2 * self.num_kv_heads) * self.d_head], dim=-1) # (blp)
+        z, qkv = torch.split(zqkv, [self.d_fake_v if self.out_gating else 0, self.d_real_q + self.d_real_k + self.d_real_v], dim=-1) # (blp)
         qkv = causal_conv1d_fn(qkv.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2) if self.conv else qkv
-        q_out, k_out, v_out = torch.split(qkv, [self.num_q_heads * self.d_head, self.num_kv_heads * self.d_head, self.num_kv_heads * self.d_head], dim=-1)
-        q_out, k_out, v_out = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((q_out, k_out, v_out), (self.num_q_heads, self.num_kv_heads, self.num_kv_heads))]  # head format
+        q_out, k_out, v_out = torch.split(qkv, [self.d_real_q, self.d_real_k, self.d_real_v], dim=-1)
+        q_out, k_out, v_out = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((q_out, k_out, v_out), (self.num_qhead, self.num_khead, self.num_vhead))]  # head format
         rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
         if rotary_pos_emb is not None:
             cos, sin = rotary_pos_emb
             q_out, k_out = apply_rotary_pos_emb(q_out, k_out, cos, sin)
             q_out = q_out.to(v_out.dtype)
             k_out = k_out.to(v_out.dtype)
-        if return_state:
-            kv_state = torch.stack(
-                [k_out.clone().detach(), v_out.clone().detach()]
-            )  # (num_of_states, B, L, kv_heads, head_dim)
         mask = torch.tril(torch.ones(seq_len, seq_len, dtype=torch.bool, device="cuda"), diagonal=0)
         qk_out = torch.einsum("balp, batp -> balt", q_out, k_out * self.scaling).masked_fill(~mask, -torch.inf)
         qk_out = F.softmax(qk_out, dim=-1, dtype=torch.float32).to(q_out.dtype)
@@ -149,7 +152,7 @@ class Attention(Base):  # use rmsnorm directly
         attention_out = attention_out * torch.sigmoid(z) if self.out_gating else attention_out
         attention_out = self.o_linear(attention_out)
         hidden_states = self.dropout(attention_out) + shortcut
-        return hidden_states, kv_state if return_state else None
+        return hidden_states, None
 
     def step(
         self, hidden_states, state=None, **kwargs
