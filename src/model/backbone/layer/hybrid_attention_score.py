@@ -1,7 +1,6 @@
 from mamba_ssm.ops.triton.layernorm_gated import RMSNorm as RMSNormGated
 from causal_conv1d import causal_conv1d_fn
 import math
-import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -42,50 +41,49 @@ class HybridAttentionScore(Base):  # attention + ln + residual connection
         self,
         d_model,
         d_state=128,
+        d_qk=16,
         d_conv=4,
         expand=2,
         d_head=64,
         bias=False,
         conv=False,
-        xbc_bias_type="plus1", # plus1, learnable, no, kernel
         out_gating=False,
         ssm_shortcut=False, # normal, ssm
-        act_fn="tanh", # tanh, silu, relu
-        extra_norm=False, # extra normalization
-        gating_design="rnn",
+        act_fn="tanh", # tanh, silu, relu, null
+        extra_norm=False, # extra normalization 
         chunk_size=256,
+        k_design="max_pooling",  # "max_pooling, last, gating, special_token"
         init=None,
         conv_init=None,
         **kwargs,
     ):
         super().__init__()
-        factory_kwargs = {
-            "device": kwargs.get("device", "cuda"),
-            "dtype": kwargs.get("dtype", torch.float32),
-        }
+        factory_kwargs = {"device": kwargs.get("device", "cuda"), "dtype": kwargs.get("dtype", torch.float32)}
         self.d_model = d_model
         self.d_state = d_state
+        self.d_qk = d_qk
         self.d_head = d_head
         self.d_inner = d_model * expand
         self.d_conv = d_conv
         self.chunk_size = chunk_size
         self.bias = bias
         self.conv = conv
-        self.xbc_bias_type = xbc_bias_type
         self.out_gating = out_gating
         self.ssm_shortcut = ssm_shortcut
+        self.act_fn = act_fn
+        self.k_design = k_design
         assert self.d_inner % self.d_head == 0
         self.num_head = self.d_inner // self.d_head
         self.init = init
         self.conv_init = conv_init
         # in_proj first
-        xbc_proj = self.d_inner * 2 + 2 * self.d_state + self.d_head
-        in_proj = xbc_proj + (self.d_inner if self.out_gating else 0)
+        xqk_proj = self.d_inner + (self.num_head + 1) * self.d_qk
+        in_proj = xqk_proj + (self.d_inner if self.out_gating else 0) + (self.num_head if self.k_design == "gating" else 0)
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
-        self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs)) if self.xbc_bias_type == "learnable" else None
-        self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs)) if self.conv else None
-        self.act_fn = activation_registry[act_fn]
 
+        if self.conv:
+            self.conv_bias = torch.nn.Parameter(torch.empty(xqk_proj, **factory_kwargs))
+            self.conv_weight = torch.nn.Parameter(torch.empty(xqk_proj, self.d_conv, **factory_kwargs))
         # outputs and norm
         self.input_norm = RMSNormGated(self.d_model, eps=1.0e-9, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
         self.extra_norm = RMSNormGated(self.d_inner, eps=1.0e-9, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs) if extra_norm else None
@@ -94,44 +92,51 @@ class HybridAttentionScore(Base):  # attention + ln + residual connection
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
-        if self.conv_bias is not None:
-            nn.init.uniform_(self.conv_bias, -0.5, 0.5)
-        if self.conv_weight is not None:
-            nn.init.uniform_(self.conv_weight, -0.5, 0.5)
+        if self.conv:
+            init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
+            init_func(self.conv_weight, self.conv_bias)
 
-    def apply_rope(self, q, x, **kwargs):
+    def apply_rope(self, q, k, **kwargs):
         cos, sin= kwargs.get("rotary_pos_emb", None)
         cos = rearrange(cos, "b a (c l) h -> b a c l h", c=q.shape[-3])
         sin = rearrange(sin, "b a (c l) h -> b a c l h", c=q.shape[-3])
-        q_rope, x_rope = apply_rotary_pos_emb(q, x, cos, sin) # (b a l h)
-        return q_rope.to(x.dtype), x_rope.to(x.dtype)
+        q_rope, x_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b a l h)
+        return q_rope.to(k.dtype), x_rope.to(k.dtype)
 
-    def get_score(self, x: torch.Tensor, q: torch.Tensor, **kwargs): # (b a c l p)
-        num_chunk = x.shape[-3]
-        q_rope, x_rope = self.apply_rope(q, x, **kwargs)
-        self_score = torch.einsum("baclp,baclp->bacl", q_rope, x_rope)
-        last_score = torch.einsum("baclp,baclp->bacl", q_rope, torch.roll(x_rope, shifts=1, dims=-2)).index_fill(-1, torch.tensor([0]).cuda(), -torch.inf)
+    def get_updated_k(self, k_rope: torch.Tensor, g: torch.Tensor): # g: (b a c l)
+        if self.k_design == "max_pooling":
+            return torch.cummax(k_rope, dim=-2)[0]
+        elif self.k_design == "last":
+            return k_rope
+        elif self.k_design == "gating":
+            k_score = rearrange(torch.sigmoid(g), "b (c l) a -> b a c l", c=k_rope.shape[-3])
+            self_k_score = 1.0 - k_score
+            self_k_score[..., 0] = 1.0
+            k_score = torch.log(k_score + 1e-9)
+            k_rope = k_rope * self_k_score.unsqueeze(-1)
+            k_score_segsum_intra = torch.exp(segsum(k_score)) # (b a c l)
+            return torch.einsum("baclt, bactp -> baclp", k_score_segsum_intra, k_rope)
+        raise NotImplementedError
+
+    def get_score(self, k: torch.Tensor, q: torch.Tensor, g: torch.Tensor, **kwargs): # (b a c l p)
+        num_chunk = k.shape[-3]
+        q_rope, k_rope = self.apply_rope(q, k, **kwargs)
+        self_score = torch.einsum("baclp,baclp->bacl", q_rope, k_rope)
+        updated_k = self.get_updated_k(k_rope, g)
+        last_score = torch.einsum("baclp,baclp->bacl", q_rope, torch.roll(updated_k, shifts=1, dims=-2)).index_fill(-1, torch.tensor([0]).cuda(), -torch.inf)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
-        inter_score = torch.einsum("bazlp,bacp->bazlc", q_rope, x_rope[..., -1, :]).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3) # (b a z l c)
+        inter_score = torch.einsum("bazlp,bacp->bazlc", q_rope, updated_k[..., -1, :]).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3) # (b a z l c)
         # intra_score
         stacked_score = torch.stack([last_score, self_score], dim=-1)
-        intra_score = F.softmax(stacked_score, dim=-1, dtype=torch.float32).to(x.dtype)
-        inter_score = F.softmax(torch.cat([inter_score, stacked_score], dim=-1), dim=-1, dtype=torch.float32).to(x.dtype) # (b a z l c+1)
+        intra_score = F.softmax(stacked_score, dim=-1, dtype=torch.float32).to(k.dtype)
+        inter_score = F.softmax(torch.cat([inter_score, stacked_score], dim=-1), dim=-1, dtype=torch.float32).to(k.dtype) # (b a z l c+1)
         return (intra_score[..., 0], intra_score[..., 1]), (inter_score[..., : -2], inter_score[..., -2], inter_score[..., -1])
 
-    def conv_bias_act_split(self, xBCkq):
+    def conv_bias_act_split(self, xqk):
         if self.conv:
-            xBCkq = causal_conv1d_fn(xBCkq.transpose(-1, -2), self.conv_weight, None, None).transpose(-1, -2)
-        if self.xbc_bias_type == "learnable":
-            xBCkq = xBCkq + self.conv_bias
-        elif self.xbc_bias_type == "plus1":
-            xBCkq = xBCkq + 1.0
-        elif self.xbc_bias_type == "no":
-            pass
-        else:
-            raise NotImplementedError
-        x, B, C, k, q = torch.split(self.act_fn(xBCkq), [self.d_inner, self.d_state, self.d_state, self.d_inner, self.d_head], dim=-1)
-        return x, B, C, k, q
+            xqk = causal_conv1d_fn(xqk.transpose(-1, -2), self.conv_weight, self.conv_bias, activation=self.act_fn).transpose(-1, -2)
+        x, q, k = torch.split(xqk, [self.d_inner, self.d_qk, self.d_qk * self.num_head], dim=-1)
+        return x, q, k
 
     def forward_woBC(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
@@ -139,13 +144,13 @@ class HybridAttentionScore(Base):  # attention + ln + residual connection
         hidden_states = self.input_norm(hidden_states)
         seq_len = hidden_states.shape[-2]
         num_chunk = seq_len // self.chunk_size
-        zxBCkq = self.in_proj(hidden_states)
-        z, xBCkq = torch.split(zxBCkq, [self.d_inner if self.out_gating else 0, self.d_inner * 2 + 2 * self.d_state + self.d_head], dim=-1)
-        x, B, C, k, q = self.conv_bias_act_split(xBCkq)
+        zxqk = self.in_proj(hidden_states)
+        z, xqk, g = torch.split(zxqk, [self.d_inner if self.out_gating else 0, self.d_inner + (self.num_head + 1) * self.d_qk, (self.num_head if self.k_design == "gating" else 0)], dim=-1)
+        x, q, k = self.conv_bias_act_split(xqk)
         shortcut = x
         # ssm
-        x, B, C, k, q = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, B, C, k, q), (self.num_head, 1, 1, self.num_head, 1))]  # head format
-        intra_score, inter_score = self.get_score(k, q, **kwargs)
+        x, k, q = [rearrange(m, "b (c l) (a h) -> b a c l h", a=head, c=num_chunk) for m, head in zip((x, k, q), (self.num_head, self.num_head, 1))]  # head format
+        intra_score, inter_score = self.get_score(k, q, g, **kwargs)
         x = x * intra_score[1].unsqueeze(-1)  # (b a c l h)
         score = torch.log(intra_score[0] + 1e-9)
         score_segsum_intra = torch.exp(segsum(score))
