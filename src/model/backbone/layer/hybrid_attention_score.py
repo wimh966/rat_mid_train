@@ -49,7 +49,7 @@ class HybridAttentionScore(Base):  # attention + ln + residual connection
         conv=False,
         out_gating=False,
         ssm_shortcut=False, # normal, ssm
-        act_fn="tanh", # tanh, silu, relu, null
+        act_fn="silu", # tanh, silu, relu, identity
         extra_norm=False, # extra normalization 
         chunk_size=256,
         k_design="max_pooling",  # "max_pooling, last, gating, special_token"
@@ -70,7 +70,6 @@ class HybridAttentionScore(Base):  # attention + ln + residual connection
         self.conv = conv
         self.out_gating = out_gating
         self.ssm_shortcut = ssm_shortcut
-        self.act_fn = act_fn
         self.k_design = k_design
         assert self.d_inner % self.d_head == 0
         self.num_head = self.d_inner // self.d_head
@@ -80,10 +79,10 @@ class HybridAttentionScore(Base):  # attention + ln + residual connection
         xqk_proj = self.d_inner + (self.num_head + 1) * self.d_qk
         in_proj = xqk_proj + (self.d_inner if self.out_gating else 0) + (self.num_head if self.k_design == "gating" else 0)
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
-
         if self.conv:
             self.conv_bias = torch.nn.Parameter(torch.empty(xqk_proj, **factory_kwargs))
             self.conv_weight = torch.nn.Parameter(torch.empty(xqk_proj, self.d_conv, **factory_kwargs))
+        self.act_fn = activation_registry[act_fn]
         # outputs and norm
         self.input_norm = RMSNormGated(self.d_model, eps=1.0e-9, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
         self.extra_norm = RMSNormGated(self.d_inner, eps=1.0e-9, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs) if extra_norm else None
@@ -134,8 +133,8 @@ class HybridAttentionScore(Base):  # attention + ln + residual connection
 
     def conv_bias_act_split(self, xqk):
         if self.conv:
-            xqk = causal_conv1d_fn(xqk.transpose(-1, -2), self.conv_weight, self.conv_bias, activation=self.act_fn).transpose(-1, -2)
-        x, q, k = torch.split(xqk, [self.d_inner, self.d_qk, self.d_qk * self.num_head], dim=-1)
+            xqk = causal_conv1d_fn(xqk.transpose(-1, -2), self.conv_weight, self.conv_bias).transpose(-1, -2)
+        x, q, k = torch.split(self.act_fn(xqk), [self.d_inner, self.d_qk, self.d_qk * self.num_head], dim=-1)
         return x, q, k
 
     def forward_woBC(self, hidden_states, return_state=False, **kwargs):

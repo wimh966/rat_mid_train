@@ -49,7 +49,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         bias=False,
         conv=False,
         out_gating=False,
-        act_fn="silu", # silu, None
+        act_fn="silu", # silu, identity
         ssm_shortcut=False, # normal, ssm
         extra_norm=False, # extra normalization
         gating_design="rnn",
@@ -78,7 +78,6 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         self.init = init
         self.conv_init = conv_init
         self.gating_design = gating_design
-        self.act_fn = act_fn
         # in_proj first
         xbc_proj = self.d_inner + 2 * self.d_state
         in_proj = xbc_proj + (self.d_inner if self.out_gating else 0) + (self.num_head if self.gating_design != "attention" else self.d_head)
@@ -87,7 +86,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         if self.conv:
             self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs))
             self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
-
+        self.act_fn = activation_registry[act_fn]
         # outputs and norm
         self.input_norm = RMSNormGated(self.d_model, eps=1.0e-9, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
         self.extra_norm = RMSNormGated(self.d_inner, eps=1.0e-9, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs) if extra_norm else None
@@ -155,7 +154,8 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
 
     def conv_bias_act_split(self, xBC):
         if self.conv:
-            xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias, activation=self.act_fn).transpose(-1, -2)
+            xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias).transpose(-1, -2)
+        xBC = self.act_fn(xBC)
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
         return x, B, C
 
