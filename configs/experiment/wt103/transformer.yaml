@@ -27,9 +27,7 @@ model:
   backbone:
     d_model: 256
     bias: false
-    seq_cell:
-      num_q_heads: 4
-      num_kv_heads: 4
+    # seq_cell:
     num_layers: 4
     dropout: 0.1
   embedding:

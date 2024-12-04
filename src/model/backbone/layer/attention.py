@@ -91,7 +91,7 @@ class Attention(Base):  # use rmsnorm directly
         self.shared_list = shared_list
         self.d_fake_v = d_fake_v
         self.d_fake_qk = d_fake_qk
-        assert "k" not in self.shared_list or "q" not in self.shared_list    
+        assert "k" not in self.shared_list or "q" not in self.shared_list
         self.d_real_q = d_fake_qk if "q" not in self.shared_list else d_fake_qk // self.num_head
         self.num_qhead = self.num_head if "q" not in self.shared_list else 1
         self.d_real_k = d_fake_qk if "k" not in self.shared_list else d_fake_qk // self.num_head
@@ -187,9 +187,9 @@ class Attention(Base):  # use rmsnorm directly
         return (
             model_config._name_
             + "a"
-            + f"{model_config.d_head}"
+            + f"{model_config.num_head}"
             + "nq"
-            + f"{model_config.num_q_heads}"
+            + f"{model_config.d_fake_qk}"
             + "nkv"
-            + f"{model_config.num_kv_heads}"
+            + f"{model_config.d_fake_v}"
         )

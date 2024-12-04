@@ -6,8 +6,8 @@ bias: ${model.backbone.bias}
 d_fake_qk: ${model.backbone.d_model}
 d_fake_v: ${model.backbone.d_model}  # all dimension
 num_head: 4 # shared number of heads
-shared_list: [], # default: not shared any of q, k, v
-k_channel: ${eval:.d_fake_qk // .num_head}
+shared_list: [] # default: not shared any of q, k, v
+k_channel: ${eval:${.d_fake_qk} // ${.num_head}}
 conv: false  # width = 4
 out_gating: false
 init: ${model.backbone.init}
