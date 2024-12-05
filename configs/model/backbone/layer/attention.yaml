@@ -10,6 +10,7 @@ shared_list: [] # default: not shared any of q, k, v
 k_channel: ${eval:${.d_fake_qk} // ${.num_head}}
 conv: false  # width = 4
 out_gating: false
+act_fn: identity
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform

@@ -80,6 +80,7 @@ class Attention(Base):  # use rmsnorm directly
         conv=False, 
         out_gating=False,
         ln="identity",
+        act_fn="silu", # identity, silu, tanh
         attn_drop=0.0,
         init: dict = None,
         conv_init: dict=None,
@@ -112,7 +113,7 @@ class Attention(Base):  # use rmsnorm directly
         if self.conv:
             self.conv_bias = torch.nn.Parameter(torch.empty(qkv_proj, **factory_kwargs))
             self.conv_weight = torch.nn.Parameter(torch.empty(qkv_proj, 4, **factory_kwargs))
-
+        self.act_fn = activation_registry[act_fn]
         self.o_linear = nn.Linear(d_fake_v, self.d_model, bias=bias, **factory_kwargs)
         self.ln = norm_registry[ln](self.d_model)  # only support pre-normalization here
         self.dropout = nn.Dropout(attn_drop)
@@ -137,6 +138,7 @@ class Attention(Base):  # use rmsnorm directly
         zqkv = self.in_proj(ln_out)
         z, qkv = torch.split(zqkv, [self.d_fake_v if self.out_gating else 0, self.d_real_q + self.d_real_k + self.d_real_v], dim=-1) # (blp)
         qkv = causal_conv1d_fn(qkv.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2) if self.conv else qkv
+        qkv = self.act_fn(qkv)
         q_out, k_out, v_out = torch.split(qkv, [self.d_real_q, self.d_real_k, self.d_real_v], dim=-1)
         q_out, k_out, v_out = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((q_out, k_out, v_out), (self.num_qhead, self.num_khead, self.num_vhead))]  # head format
         rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
