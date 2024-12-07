@@ -4,7 +4,7 @@ d_state: 0
 d_conv: 4
 expand: 2
 d_head: 64
-d_qk: 16
+d_qk: 64
 k_channel: ${.d_qk}
 bias: false
 out_gating: false
