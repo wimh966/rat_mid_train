@@ -99,8 +99,8 @@ class HybridAttentionScore(Base):  # attention + ln + residual connection
         cos, sin= kwargs.get("rotary_pos_emb", None)
         cos = rearrange(cos, "b a (c l) h -> b a c l h", c=q.shape[-3])
         sin = rearrange(sin, "b a (c l) h -> b a c l h", c=q.shape[-3])
-        q_rope, x_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b a l h)
-        return q_rope.to(k.dtype), x_rope.to(k.dtype)
+        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b a l h)
+        return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
     def get_updated_k(self, k_rope: torch.Tensor, g: torch.Tensor): # g: (b a c l)
         if self.k_design == "max_pooling":
