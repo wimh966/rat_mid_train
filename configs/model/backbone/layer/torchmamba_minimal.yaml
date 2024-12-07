@@ -11,7 +11,7 @@ gating_design: rnn
 conv: false
 ssm_shortcut: false
 extra_norm: true
-act_fn: silu # null
+act_fn: silu # identity
 chunk_size: 256
 norm_eps: 1.0e-9
 init: ${model.backbone.init}
