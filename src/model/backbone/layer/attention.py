@@ -22,6 +22,17 @@ def apply_rotary_pos_emb(q, k, cos, sin): # cos and sin has been taken out based
     return q_embed, k_embed
 
 
+class OffsetScale(nn.Module):
+
+    def __init__(self, dim, heads = 1):
+        super().__init__()
+        self.gamma = nn.Parameter(torch.ones(heads, dim))
+        nn.init.normal_(self.gamma, std = 0.02)
+
+    def forward(self, x):
+        out = torch.einsum('b l h, a h -> b a l h', x, self.gamma)
+        return out
+
 class InferenceParams:
 
     def __init__(
@@ -77,7 +88,8 @@ class Attention(Base):  # use rmsnorm directly
         num_head, # shared number of heads
         shared_list=[], # default: not shared any of q, k, v
         bias=False,
-        conv=False, 
+        conv=False,
+        extra_norm=False,
         out_gating=False,
         ln="identity",
         act_fn="silu", # identity, silu, tanh
@@ -92,11 +104,13 @@ class Attention(Base):  # use rmsnorm directly
         self.shared_list = shared_list
         self.d_fake_v = d_fake_v
         self.d_fake_qk = d_fake_qk
-        assert "k" not in self.shared_list or "q" not in self.shared_list
         self.d_real_q = d_fake_qk if "q" not in self.shared_list else d_fake_qk // self.num_head
         self.num_qhead = self.num_head if "q" not in self.shared_list else 1
         self.d_real_k = d_fake_qk if "k" not in self.shared_list else d_fake_qk // self.num_head
         self.num_khead = self.num_head if "k" not in self.shared_list else 1
+        if "q" in self.shared_list and "k" in self.shared_list and self.num_head != 1: # single head gives you bad performance. we deal with this by some tricks
+            self.offsetscale_q = OffsetScale(self.d_real_q, heads=self.num_head)
+            self.offsetscale_k = OffsetScale(self.d_real_k, heads=self.num_head)
         self.d_real_v = d_fake_v if "v" not in self.shared_list else d_fake_v // self.num_head
         self.num_vhead = self.num_head if "v" not in self.shared_list else 1
 
@@ -114,6 +128,7 @@ class Attention(Base):  # use rmsnorm directly
             self.conv_bias = torch.nn.Parameter(torch.empty(qkv_proj, **factory_kwargs))
             self.conv_weight = torch.nn.Parameter(torch.empty(qkv_proj, 4, **factory_kwargs))
         self.act_fn = activation_registry[act_fn]
+        self.extra_norm = norm_registry[ln](self.d_fake_v) if extra_norm else None
         self.o_linear = nn.Linear(d_fake_v, self.d_model, bias=bias, **factory_kwargs)
         self.ln = norm_registry[ln](self.d_model)  # only support pre-normalization here
         self.dropout = nn.Dropout(attn_drop)
@@ -140,7 +155,12 @@ class Attention(Base):  # use rmsnorm directly
         qkv = causal_conv1d_fn(qkv.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2) if self.conv else qkv
         qkv = self.act_fn(qkv)
         q_out, k_out, v_out = torch.split(qkv, [self.d_real_q, self.d_real_k, self.d_real_v], dim=-1)
-        q_out, k_out, v_out = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((q_out, k_out, v_out), (self.num_qhead, self.num_khead, self.num_vhead))]  # head format
+        if "q" in self.shared_list and "k" in self.shared_list and self.num_head != 1:
+            q_out = self.offsetscale_q(q_out)
+            k_out = self.offsetscale_k(k_out)
+            v_out = rearrange(v_out, "b l (a h) -> b a l h", a=self.num_head)
+        else:
+            q_out, k_out, v_out = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((q_out, k_out, v_out), (self.num_qhead, self.num_khead, self.num_vhead))]  # head format
         rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
         if rotary_pos_emb is not None:
             cos, sin = rotary_pos_emb
@@ -152,7 +172,8 @@ class Attention(Base):  # use rmsnorm directly
         qk_out = F.softmax(qk_out, dim=-1, dtype=torch.float32).to(q_out.dtype)
         attention_out = rearrange(torch.einsum("balt, batp -> balp", qk_out, v_out), "b a l p -> b l (a p)")
         attention_out = attention_out * torch.sigmoid(z) if self.out_gating else attention_out
-        attention_out = self.o_linear(attention_out)
+        norm_out = self.extra_norm(attention_out) if self.extra_norm is not None else attention_out
+        attention_out = self.o_linear(norm_out)
         hidden_states = self.dropout(attention_out) + shortcut
         return hidden_states, None
 
