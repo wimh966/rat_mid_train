@@ -1,19 +1,20 @@
 _name_: minimal_hybrid
 d_model: ${model.backbone.d_model}
-d_state: 128
+d_state: 0
+d_qk: 64
 d_conv: 4
 expand: 2
 d_head: 64
-k_channel: ${.d_head}
+k_channel: ${.d_qk}
 bias: false
 out_gating: false
 gating_design: rnn
+k_design: gating
 conv: false
-xbc_bias_type: "no"
 ssm_shortcut: false
 extra_norm: true
 act_fn: silu
-chunk_size: 4
+chunk_size: 256
 norm_eps: 1.0e-9
 init: ${model.backbone.init}
 conv_init:
