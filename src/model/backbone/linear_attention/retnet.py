@@ -1,12 +1,10 @@
 from mamba_ssm.ops.triton.layernorm_gated import RMSNorm as RMSNormGated
 from causal_conv1d import causal_conv1d_fn
-import math
-import os
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange, repeat
-from ....utils.registry import layer_registry, init_registry, draw_registry, activation_registry
+from ....utils.registry import layer_registry, init_registry, activation_registry
 from ....utils import config as util_config
 from ...base import Base
 # TODO:  only support parallel attention mode
@@ -132,10 +130,10 @@ class RetNet(Base):
         score_segsum_intra = torch.exp(segsum(g))
         attn_map = torch.einsum("balh,bath,balt->balt", C, B, score_segsum_intra) # (b, a, l, t)
         attn_map = attn_map / attn_map.detach().abs().sum(dim=-1, keepdim=True).clamp(min=1, max=5e4)
-        out = torch.einsum("baclt,bactp -> baclp", attn_map, x)
+        out = torch.einsum("balt, batp -> balp", attn_map, x)
         out = out + shortcut if self.extra_shortcut else out
         norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
-        norm_out = rearrange(out, "b a l p -> b l (a p)")
+        norm_out = rearrange(norm_out, "b a l p -> b l (a p)")
         final_out = self.out_proj(norm_out) + block_shortcut
         return final_out, None
 
