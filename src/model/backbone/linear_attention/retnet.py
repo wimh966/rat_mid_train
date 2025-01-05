@@ -34,7 +34,6 @@ def segsum(x: torch.Tensor):  # produce sum in the manner (]
     return x_segsum
 
 
-#TODO: no sharing q, k, and v
 @layer_registry.register("retnet")
 class RetNet(Base): 
 
