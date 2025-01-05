@@ -103,7 +103,7 @@ class LinearAttention(Base):
             init_func(self.conv_weight, self.conv_bias)
 
     def prepare_gating(self, **factory_kwargs):
-        self.register_buffer("g", 0.0)
+        self.register_buffer("g", torch.tensor(0.0))
 
     def apply_rope(self, q, k, **kwargs):
         cos, sin= kwargs.get("rotary_pos_emb", None)
@@ -139,7 +139,7 @@ class LinearAttention(Base):
         if self.rope:
             C, B = self.apply_rope(C, B, **kwargs)
         C = C * self.d_head_qk ** -0.5
-        g = self.g.to(x.dtype)[None, :, None].expand(C.shape[0], C.shape[1], C.shape[2]).contiguous()
+        g = self.g.to(x.dtype)[None, None, None].expand(C.shape[0], C.shape[1], C.shape[2]).contiguous()
         score_segsum_intra = torch.exp(segsum(g))
         attn_map = torch.einsum("balh,bath,balt->balt", C, B, score_segsum_intra) # (b, a, l, t)
         out = torch.einsum("balt, batp -> balp", attn_map, x)
