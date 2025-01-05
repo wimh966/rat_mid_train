@@ -142,11 +142,11 @@ class LinearAttention(Base):
         g = self.g.to(x.dtype)[None, None, None].expand(C.shape[0], C.shape[1], C.shape[2]).contiguous()
         score_segsum_intra = torch.exp(segsum(g))
         attn_map = torch.einsum("balh,bath,balt->balt", C, B, score_segsum_intra) # (b, a, l, t)
-        out = torch.einsum("balt, batp -> balp", attn_map, x)
         if self.norm_out:
             B_cumsum = B.cumsum(dim=-2) # (b a l h)
             cum_out = (C * B_cumsum).sum(-1, keepdim=True)  # (b a l h x b a l h -> b a l 1)
-            out = out / (cum_out + 1.0e-10)
+            attn_map = attn_map / (cum_out + 1.0e-10)
+        out = torch.einsum("balt, batp -> balp", attn_map, x)
         out = rearrange(out, "b a l p -> b l (a p)")
         out = out + shortcut if self.extra_shortcut else out
         norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out

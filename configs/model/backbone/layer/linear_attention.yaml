@@ -10,7 +10,7 @@ d_conv: 4
 conv: false
 out_gating: false
 extra_shortcut: false
-extra_norm: false
+extra_norm: true
 norm_out: false
 rope: false
 act_fn: silu # identity
