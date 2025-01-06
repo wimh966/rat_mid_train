@@ -89,7 +89,6 @@ class GatedAttention(Base): # output gate, refer to the paper "transformer quali
         # in_proj first
         xbc_proj = self.d_v + 2 * self.d_qk
         in_proj = xbc_proj + (self.d_v if self.out_gating else 0)
-        self.prepare_gating(**factory_kwargs)
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
         if self.conv:
             self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs))
@@ -111,9 +110,6 @@ class GatedAttention(Base): # output gate, refer to the paper "transformer quali
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)
-
-    def prepare_gating(self, **factory_kwargs):
-        self.register_buffer("g", torch.tensor(0.0))
 
     def apply_rope(self, q, k, **kwargs):
         cos, sin= kwargs.get("rotary_pos_emb", None)
