@@ -144,7 +144,7 @@ class LinearAttention(Base):
         attn_map = torch.einsum("balh,bath,balt->balt", C, B, score_segsum_intra) # (b, a, l, t)
         out = torch.einsum("balt, batp -> balp", attn_map, x)
         if self.norm_out:
-            cum_out = attn_map.cumsum(dim=-1) # (b a l)
+            cum_out = attn_map.sum(dim=-1, keepdim=True) # (b a l)
             attn_map = attn_map / cum_out
         out = rearrange(out, "b a l p -> b l (a p)")
         out = out + shortcut if self.extra_shortcut else out
