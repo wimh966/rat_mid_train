@@ -14,9 +14,9 @@ extra_shortcut: false
 extra_norm: true
 rope: false
 act_fn: silu # identity
-gate_fn: sigmoid
+fgate_fn: sigmoid
+igate_fn: exp
 outgate_fn: sigmoid
-norm_eps: 1.0e-9
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform

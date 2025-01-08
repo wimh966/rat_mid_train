@@ -1,4 +1,3 @@
-from mamba_ssm.ops.triton.layernorm_gated import RMSNorm as RMSNormGated
 from causal_conv1d import causal_conv1d_fn
 import torch
 import torch.nn as nn
@@ -7,33 +6,8 @@ from einops import rearrange, repeat
 from ....utils.registry import layer_registry, init_registry, activation_registry, norm_registry
 from ....utils import config as util_config
 from ...base import Base
+from ..util import apply_rotary_pos_emb, segsum
 # TODO:  only support parallel attention mode
-
-
-def rotate_half(x):
-    """Rotates half the hidden dims of the input."""
-    x1 = x[..., : x.shape[-1] // 2]
-    x2 = x[..., x.shape[-1] // 2 :]
-    return torch.cat((-x2, x1), dim=-1)
-
-
-def apply_rotary_pos_emb(q, k, cos, sin): # cos and sin has been taken out based on the position ids
-    q_embed = (q * cos) + (rotate_half(q) * sin)
-    k_embed = (k * cos) + (rotate_half(k) * sin)
-    return q_embed, k_embed
-
-
-def segsum(x: torch.Tensor, y: torch.Tensor=None):  # produce sum in the manner (], the first axis indicates the end point!
-    T = x.shape[-1]
-    x = repeat(x, "... t -> ... t e", e=T)
-    mask = torch.tril(torch.ones(T, T, dtype=torch.bool, device=x.device), diagonal=-1)
-    x = x.masked_fill(~mask, 0)
-    x_segsum = torch.cumsum(x, dim=-2)
-    if y is not None:
-        x_segsum = x_segsum + y.unsqueeze(dim=-2)
-    mask = torch.tril(torch.ones(T, T, dtype=torch.bool, device=x.device), diagonal=0)
-    x_segsum = x_segsum.masked_fill(~mask, -torch.inf)
-    return x_segsum
 
 
 # exp gating & numeric stablization, special bias for gating, norm out, forget and input gate
@@ -52,10 +26,11 @@ class mLSTM(Base):
         d_conv=4,
         out_gating=False,
         act_fn="silu", # silu, identity
-        gate_fn="sigmoid", # exp, sigmoid, igate: exp, fgate: sigmoid
+        fgate_fn="sigmoid", # exp, sigmoid, igate: exp, fgate: sigmoid
+        igate_fn="exp", # exp, sigmoid
         outgate_fn="sigmoid", # silu, sigmoid
         extra_shortcut=False, # extra shortcut as in SSM
-        extra_norm=False, # extra norm False
+        extra_norm=True, # extra norm False
         rope=False, # whether to use rope for B and C, seems that this is useless for the learnable B and C
         init=None,
         conv_init=None,
@@ -92,11 +67,12 @@ class mLSTM(Base):
             self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
 
         self.act_fn = activation_registry[act_fn]
-        self.gate_fn = activation_registry[gate_fn]
+        self.fgate_fn = activation_registry[fgate_fn]
+        self.igate_fn = activation_registry[igate_fn]
         self.outgate_fn = activation_registry[outgate_fn]
         # outputs and norm
         self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
-        self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v, **factory_kwargs)
+        self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
@@ -123,13 +99,15 @@ class mLSTM(Base):
 
     def forward_gate(self, gates):
         f_gate, i_gate = map(lambda m: rearrange(m, "b l a -> b a l"), (gates[..., :self.num_head], gates[..., self.num_head:]))
-        if self.gate_fn == torch.sigmoid:
-            f_gate = torch.nn.functional.logsigmoid(f_gate)  # (B, NH, S, 
-        elif self.gate_fn == torch.exp:
-            pass
-        else:
-            raise NotImplementedError
-        return f_gate, i_gate
+
+        def apply_gate_fn(x, gate_fn):
+            if gate_fn == torch.sigmoid:
+                return F.logsigmoid(gate_fn)
+            elif gate_fn == torch.exp:
+                return x
+            else:
+                return torch.log(gate_fn(x) + 1.0e-10)
+        return apply_gate_fn(f_gate, self.fgate_fn), apply_gate_fn(i_gate, self.igate_fn)
 
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False

@@ -1,37 +1,13 @@
-from mamba_ssm.ops.triton.layernorm_gated import RMSNorm as RMSNormGated
 from causal_conv1d import causal_conv1d_fn
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange, repeat
-from ....utils.registry import layer_registry, init_registry, activation_registry
+from ....utils.registry import layer_registry, init_registry, activation_registry, norm_registry
 from ....utils import config as util_config
 from ...base import Base
+from ..util import apply_rotary_pos_emb, segsum
 # TODO:  only support parallel attention mode
-
-
-def rotate_half(x):
-    """Rotates half the hidden dims of the input."""
-    x1 = x[..., : x.shape[-1] // 2]
-    x2 = x[..., x.shape[-1] // 2 :]
-    return torch.cat((-x2, x1), dim=-1)
-
-
-def apply_rotary_pos_emb(q, k, cos, sin): # cos and sin has been taken out based on the position ids
-    q_embed = (q * cos) + (rotate_half(q) * sin)
-    k_embed = (k * cos) + (rotate_half(k) * sin)
-    return q_embed, k_embed
-
-
-def segsum(x: torch.Tensor):  # produce sum in the manner (]
-    T = x.shape[-1]
-    x = repeat(x, "... t -> ... t e", e=T)
-    mask = torch.tril(torch.ones(T, T, dtype=torch.bool, device=x.device), diagonal=-1)
-    x = x.masked_fill(~mask, 0)
-    x_segsum = torch.cumsum(x, dim=-2)
-    mask = torch.tril(torch.ones(T, T, dtype=torch.bool, device=x.device), diagonal=0)
-    x_segsum = x_segsum.masked_fill(~mask, -torch.inf)
-    return x_segsum
 
 
 @layer_registry.register("retnet")
@@ -50,8 +26,6 @@ class RetNet(Base):
         act_fn="silu", # silu, identity
         extra_shortcut=False, # extra_shortcut
         extra_norm=True, # extra normalization
-        group_norm=True,
-        norm_before_gate=True,
         rope=True, # whether to use rope for B and C
         init=None,
         conv_init=None,
@@ -90,10 +64,9 @@ class RetNet(Base):
             self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
         self.act_fn = activation_registry[act_fn]
         # outputs and norm
-        self.input_norm = RMSNormGated(self.d_model, eps=1.0e-9, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
+        self.input_norm = norm_registry["rmsnorm"](self.d_model, eps=1.0e-6, **factory_kwargs)
         # group norm per head
-        self.group_norm = group_norm
-        self.extra_norm = RMSNormGated(self.d_head_v if self.group_norm else self.d_v, eps=1.0e-9, norm_before_gate=norm_before_gate, group_size=self.d_head_v if self.group_norm else self.d_v, **factory_kwargs) if extra_norm else None
+        self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v, eps=1.0e-6, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
@@ -135,14 +108,9 @@ class RetNet(Base):
         attn_map = torch.einsum("balh,bath,balt->balt", C, B, score_segsum_intra) # (b, a, l, t)
         out = torch.einsum("balt, batp -> balp", attn_map, x)
         out = out + shortcut if self.extra_shortcut else out
-        if self.group_norm:
-            norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
-            norm_out = rearrange(norm_out, "b a l p -> b l (a p)")
-        else:
-            out = rearrange(out, "b a l p -> b l (a p)")            
-            z = rearrange(z, "b a l p -> b l (a p)")
-            norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
-        final_out = self.out_proj(norm_out) + block_shortcut
+        out = self.extra_norm(out) if self.extra_norm is not None else rearrange(out, "b a l p -> b l (a p)")
+        out = F.silu(z) * out if self.out_gating else out
+        final_out = self.out_proj(out) + block_shortcut
         return final_out, None
 
     def step(self, hidden_states, state=None, **kwargs):

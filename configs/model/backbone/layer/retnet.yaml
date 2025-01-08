@@ -11,8 +11,6 @@ conv: false
 out_gating: false
 extra_shortcut: false
 extra_norm: true
-group_norm: true
-norm_before_gate: true
 rope: true
 act_fn: silu # identity
 norm_eps: 1.0e-9

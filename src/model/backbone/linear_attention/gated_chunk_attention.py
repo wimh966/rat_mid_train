@@ -1,25 +1,12 @@
-from mamba_ssm.ops.triton.layernorm_gated import RMSNorm as RMSNormGated
 from causal_conv1d import causal_conv1d_fn
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from einops import rearrange, repeat
-from ....utils.registry import layer_registry, init_registry, activation_registry
+from einops import rearrange
+from ....utils.registry import layer_registry, init_registry, activation_registry, norm_registry
 from ....utils import config as util_config
 from ...base import Base
-
-
-def rotate_half(x):
-    """Rotates half the hidden dims of the input."""
-    x1 = x[..., : x.shape[-1] // 2]
-    x2 = x[..., x.shape[-1] // 2 :]
-    return torch.cat((-x2, x1), dim=-1)
-
-
-def apply_rotary_pos_emb(q, k, cos, sin): # cos and sin has been taken out based on the position ids
-    q_embed = (q * cos) + (rotate_half(q) * sin)
-    k_embed = (k * cos) + (rotate_half(k) * sin)
-    return q_embed, k_embed
+from ..util import apply_rotary_pos_emb
 
 
 class OffsetScale(nn.Module):
@@ -32,11 +19,6 @@ class OffsetScale(nn.Module):
     def forward(self, x) -> torch.Tensor:
         out = torch.einsum('b l h, a h -> b l a h', x, self.gamma) + self.beta
         return rearrange(out, "b l a h -> b a l h")
-
-
-class ReLUSquared(nn.Module):
-    def forward(self, x, *args, **kwargs):
-        return F.relu(x) ** 2
 
 
 @layer_registry.register("gated_chunk_attention")
@@ -103,9 +85,10 @@ class GatedChunkAttention(Base): # output gate and chunk-wise computation, refer
             self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs))
             self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
         self.act_fn = activation_registry[act_fn]
+        self.attn_fn = activation_registry[attn_fn]
         # output and norm
-        self.input_norm = RMSNormGated(self.d_model, eps=1.0e-9, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
-        self.attn_fn = ReLUSquared() if attn_fn == "relusquared" else F.softmax
+        self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
+        self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
@@ -169,7 +152,8 @@ class GatedChunkAttention(Base): # output gate and chunk-wise computation, refer
         lin_kv = torch.einsum("baclh, baclp -> bachp", B_lin, x) / self.chunk_size
         lin_kv = F.pad(lin_kv.cumsum(dim=2), (0, 0, 0, 0, 1, -1), value = 0.)
         lin_out = torch.einsum("baclh, bachp -> baclp", C_lin, lin_kv)
-        out = rearrange(quad_out + lin_out, "b a c l p -> b (c l) (a p)")
+        out = rearrange(quad_out + lin_out, "b a c l p -> b a (c l) p")
+        out = self.extra_norm(out) if self.extra_norm is not None else rearrange(out, "b a l p -> b l (a p)")
         gate_out = out * F.silu(z) if self.out_gating else out
         final_out = self.out_proj(gate_out) + block_shortcut
         return final_out, None

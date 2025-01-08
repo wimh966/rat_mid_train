@@ -6,8 +6,7 @@ import torch.nn as nn
 import torch
 import torch.nn.functional as F
 from typing import Any, Callable, Dict, List, Optional, Tuple, Union
-from .layer import layer_registry
-from ...utils.registry import norm_registry, backbone_registry
+from ...utils.registry import norm_registry, backbone_registry, layer_registry
 from ...utils import config as util_config
 from ..base import Base
 
