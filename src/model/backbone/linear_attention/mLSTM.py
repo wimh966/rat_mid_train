@@ -4,7 +4,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange, repeat
-from ....utils.registry import layer_registry, init_registry, activation_registry
+from ....utils.registry import layer_registry, init_registry, activation_registry, norm_registry
 from ....utils import config as util_config
 from ...base import Base
 # TODO:  only support parallel attention mode
@@ -90,12 +90,13 @@ class mLSTM(Base):
         if self.conv:
             self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs))
             self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
+
         self.act_fn = activation_registry[act_fn]
         self.gate_fn = activation_registry[gate_fn]
         self.outgate_fn = activation_registry[outgate_fn]
         # outputs and norm
-        self.input_norm = RMSNormGated(self.d_model, eps=1.0e-9, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
-        self.extra_norm = RMSNormGated(self.d_head_v, eps=1.0e-9, norm_before_gate=False, group_size=self.d_head_v, **factory_kwargs) if extra_norm else None
+        self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
+        self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
@@ -153,8 +154,7 @@ class mLSTM(Base):
         attn_map = attn_map / (cum_out + 1e-10)
         out = torch.einsum("balt, batp -> balp", attn_map, x)
         out = out + shortcut if self.extra_shortcut else out
-        out = self.extra_norm(out) if self.extra_norm is not None else out
-        out = rearrange(out, "b a l p -> b l (a p)")
+        out = self.extra_norm(out) if self.extra_norm is not None else rearrange(out, "b a l p -> b l (a p)")
         out = self.outgate_fn(z) * out if self.out_gating else out
         final_out = self.out_proj(out) + block_shortcut
         return final_out, None

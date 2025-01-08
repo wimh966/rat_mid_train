@@ -27,7 +27,8 @@ class Base(nn.Module):
             )
         elif isinstance(module, (nn.LayerNorm, te.LayerNorm, te.RMSNorm)):
             module.weight.data.fill_(1.0)
-            module.bias.data.zero_()
+            if getattr(module, "bias", None) is not None:
+                module.bias.data.zero_()
         else:
             pass
 
