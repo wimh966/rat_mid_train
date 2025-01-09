@@ -9,11 +9,10 @@ d_conv: 4
 conv: false
 out_gating: false
 extra_shortcut: false
-extra_norm: true
+extra_norm: false
 feature_fn: silu
 rope: false
 act_fn: silu # identity
-norm_eps: 1.0e-9
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform

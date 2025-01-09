@@ -1,4 +1,4 @@
-_name_: mamba_custom
+_name_: mamba2_custom
 d_model: ${model.backbone.d_model}
 expand: 1
 d_head: 64
@@ -10,7 +10,7 @@ d_conv: 4
 conv: false
 out_gating: false
 extra_shortcut: false
-extra_norm: true
+extra_norm: false
 rope: false
 act_fn: silu # identity
 chunk_size: 256

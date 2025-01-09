@@ -118,7 +118,7 @@ class Mamba2Custom(Base):  # there can be some minor adjustment after reading ot
         zxBCg = self.in_proj(hidden_states)
         z, xBC, g = torch.split(zxBCg, [self.d_v if self.out_gating else 0, self.d_v + 2 * self.d_qk, self.num_head], dim=-1)
         x, B, C = self.conv_bias_act_split(xBC)
-        x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
+        x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, self.d_qk // self.d_head_qk, self.d_qk // self.d_head_qk))]  # head format
         shortcut = x
         if self.rope:
             C, B = self.apply_rope(C, B, **kwargs)

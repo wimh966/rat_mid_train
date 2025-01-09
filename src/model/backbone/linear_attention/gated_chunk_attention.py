@@ -38,6 +38,7 @@ class GatedChunkAttention(Base): # output gate and chunk-wise computation, refer
         d_conv=4,
         out_gating=False,
         act_fn="silu", # silu, identity
+        extra_norm=False,
         init=None,
         conv_init=None,
         **kwargs,

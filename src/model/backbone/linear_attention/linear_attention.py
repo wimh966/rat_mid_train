@@ -110,7 +110,7 @@ class LinearAttention(Base):
         if self.rope:
             C, B = self.apply_rope(C, B, **kwargs)
         C = C * self.d_head_qk ** -0.5
-        score_segsum_intra = torch.tril(torch.ones(seq_len, seq_len, dtype=torch.bool, device="cuda"), diagonal=0)
+        score_segsum_intra = torch.tril(torch.ones(seq_len, seq_len, dtype=torch.bool, device="cuda"), diagonal=0)[None, None, :, :]
         attn_map = torch.einsum("balh,bath,balt->balt", C, B, score_segsum_intra) # (b, a, l, t)
         out = torch.einsum("balt, batp -> balp", attn_map, x)
         cum_out = attn_map.sum(dim=-1, keepdim=True) # (b a l)
