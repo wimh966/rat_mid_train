@@ -4,11 +4,10 @@ class Registry(dict):
         super().__init__(*args, **kwargs)
         self._is_register = True
 
-    def get(self, key):
-        if key in self:
-            return super().get(key)
-        else:
+    def get(self, key, default_value=None):
+        if key not in self and default_value is None:
             raise KeyError("please select keys in {}".format(self.keys()))
+        return super().get(key, default_value)
 
     def register(self, module_name: str = None, module=None):
         # used as function call

@@ -16,6 +16,8 @@ rope: false
 act_fn: silu # identity
 fgate_fn: sigmoid
 igate_fn: exp
+ifgate_cap: null
+shift_tokens: false
 outgate_fn: sigmoid
 init: ${model.backbone.init}
 conv_init:

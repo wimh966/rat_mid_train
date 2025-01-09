@@ -27,8 +27,10 @@ class mLSTM(Base):
         out_gating=False,
         act_fn="silu", # silu, identity
         fgate_fn="sigmoid", # exp, sigmoid, igate: exp, fgate: sigmoid
-        igate_fn="exp", # exp, sigmoid
+        igate_fn="exp", # exp, sigmoid, bind
         outgate_fn="sigmoid", # silu, sigmoid
+        ifgate_cap=None,
+        shift_tokens=False,
         extra_shortcut=False, # extra shortcut as in SSM
         extra_norm=True, # extra norm False
         rope=False, # whether to use rope for B and C, seems that this is useless for the learnable B and C
@@ -66,10 +68,12 @@ class mLSTM(Base):
             self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs))
             self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
 
-        self.act_fn = activation_registry[act_fn]
-        self.fgate_fn = activation_registry[fgate_fn]
-        self.igate_fn = activation_registry[igate_fn]
-        self.outgate_fn = activation_registry[outgate_fn]
+        self.act_fn = activation_registry.get(act_fn, act_fn)
+        self.fgate_fn = activation_registry.get(fgate_fn, fgate_fn)
+        self.igate_fn = activation_registry.get(igate_fn, igate_fn)
+        self.outgate_fn = activation_registry.get(outgate_fn, outgate_fn)
+        self.ifgate_cap = ifgate_cap
+        self.shift_tokens = shift_tokens
         # outputs and norm
         self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
         self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v, **factory_kwargs) if extra_norm else None
@@ -98,21 +102,36 @@ class mLSTM(Base):
         return x, B, C
 
     def forward_gate(self, gates):
+        gates = self.soft_cap(gates, cap_value=self.ifgate_cap)
         f_gate, i_gate = map(lambda m: rearrange(m, "b l a -> b a l"), (gates[..., :self.num_head], gates[..., self.num_head:]))
-
         def apply_gate_fn(x, gate_fn):
             if gate_fn == torch.sigmoid:
-                return F.logsigmoid(gate_fn)
+                return F.logsigmoid(x)
             elif gate_fn == torch.exp:
                 return x
             else:
                 return torch.log(gate_fn(x) + 1.0e-10)
-        return apply_gate_fn(f_gate, self.fgate_fn), apply_gate_fn(i_gate, self.igate_fn)
+        if self.igate_fn == "bind":
+            assert self.fgate_fn == torch.sigmoid, "bind requires the gate to be sigmoid"
+            f_gate = self.fgate_fn(f_gate)
+            i_gate = 1.0 - f_gate
+            return torch.log(f_gate + 1.0e-10), torch.log(i_gate + 1.0e-10)
+        else:
+            return apply_gate_fn(f_gate, self.fgate_fn), apply_gate_fn(i_gate, self.igate_fn)
+
+    def soft_cap(self, x: torch.Tensor, cap_value: float | None) -> torch.Tensor:
+        if cap_value is None:
+            return x
+        return cap_value * torch.tanh(x / cap_value)
 
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
+        if self.shift_tokens:
+            hidden_shift, hidden_pass = hidden_states.chunk(2, dim=-1)
+            hidden_shift = F.pad(hidden_shift, (0, 0, 1, -1), value=0.)
+            hidden_states = torch.cat((hidden_shift, hidden_pass), dim=-1)
         zxBC = self.in_proj(hidden_states)
         gates = self.gate_proj(hidden_states)
         f_gate, i_gate = self.forward_gate(gates) # (b a l)
