@@ -10,12 +10,13 @@ bias: false
 d_conv: 4
 conv: false
 out_gating: false
-extra_norm: false
+extra_norm: true
 rope: false
 act_fn: silu # identity
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform
+shift_tokens: false
 
 feature_fn: silu
 extra_shortcut: false

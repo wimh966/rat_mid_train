@@ -28,13 +28,12 @@ class mLSTM(LinearAttentionBase):
         rope=False,
         init=None,
         conv_init=None,
-
+        shift_tokens=False,
         gate_bias=False,
         fgate_fn="sigmoid", # exp, sigmoid, igate: exp, fgate: sigmoid
         igate_fn="exp", # exp, sigmoid, bind
         outgate_fn="sigmoid", # silu, sigmoid
         ifgate_cap=None,
-        shift_tokens=False,
         extra_shortcut=False, # extra shortcut as in SSM
         **kwargs,
     ):
@@ -53,6 +52,7 @@ class mLSTM(LinearAttentionBase):
                          rope=rope,
                          init=init,
                          conv_init=conv_init,
+                         shift_tokens=shift_tokens
                          **kwargs)
         device = kwargs.get("device", "cuda")
         dtype = kwargs.get("dtype", torch.float32)
@@ -64,7 +64,6 @@ class mLSTM(LinearAttentionBase):
         self.igate_fn = activation_registry.get(igate_fn, igate_fn)
         self.outgate_fn = activation_registry.get(outgate_fn, outgate_fn)
         self.ifgate_cap = ifgate_cap
-        self.shift_tokens = shift_tokens
         self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
@@ -108,9 +107,9 @@ class mLSTM(LinearAttentionBase):
 
         gates = self.gate_proj(hidden_states)
         f_gate, i_gate = self.forward_gate(gates) # (b a l)
-        log_score_segsum_intra = segsum(f_gate, i_gate)
-        max_log_score_perrow = torch.max(log_score_segsum_intra, dim=-1, keepdim=True).values
-        score_segsum = torch.exp(log_score_segsum_intra - max_log_score_perrow)
+        log_score_segsum = segsum(f_gate, i_gate)
+        max_log_score_perrow = torch.max(log_score_segsum, dim=-1, keepdim=True).values
+        score_segsum = torch.exp(log_score_segsum - max_log_score_perrow)
 
         quad_qk = torch.einsum("balh,bath,balt->balt", C, B, score_segsum) # (b, a, l, t)
         cum_out = torch.max(quad_qk.sum(dim=-1, keepdim=True).abs(), torch.exp(-max_log_score_perrow))

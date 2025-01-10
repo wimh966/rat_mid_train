@@ -27,6 +27,7 @@ class LinearAttention(LinearAttentionBase):
         rope=False,
         init=None,
         conv_init=None,
+        shift_tokens=False,
         feature_fn="silu",
         extra_shortcut=False,
         **kwargs,
@@ -46,6 +47,7 @@ class LinearAttention(LinearAttentionBase):
                          rope=rope,
                          init=init,
                          conv_init=conv_init,
+                         shift_tokens=shift_tokens,
                          **kwargs)
         self.feature_fn = feature_fn
         self.extra_shortcut = extra_shortcut
@@ -85,12 +87,8 @@ class LinearAttention(LinearAttentionBase):
 
         # quad out
         quad_qk = torch.einsum("balh,bath,balt->balt", C, B, score_segsum) # (b, a, l, t)
-        quad_out = torch.einsum("balt, batp -> balp", quad_qk, x)
         cum_out = quad_qk.sum(dim=-1, keepdim=True) # (b a l)
-        quad_out = quad_out / cum_out # cum_out or cum_out.abs()? 
+        quad_out = torch.einsum("balt, batp -> balp", quad_qk / (cum_out + 1e-10), x)
         out = quad_out + shortcut if self.extra_shortcut else out
         final_out = self.prepare_output(out, z) + block_shortcut
         return final_out, None
-
-    def step(self, hidden_states, state=None, **kwargs):
-        pass

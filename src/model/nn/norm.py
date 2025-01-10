@@ -79,7 +79,6 @@ class MultiHeadRMSNorm(RMSNorm):
 
 # get class
 registry.register("layernorm", torch.nn.LayerNorm)
-# registry.register("rmsnorm", torch.nn.RMSNorm)
 registry.register("identity", Identity)
 registry.register("rmsnorm", RMSNorm)
 registry.register("mh_rmsnorm", MultiHeadRMSNorm)

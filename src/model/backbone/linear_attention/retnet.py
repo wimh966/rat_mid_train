@@ -9,7 +9,7 @@ from ..util import apply_rotary_pos_emb, segsum
 
 
 @layer_registry.register("retnet")
-class RetNet(LinearAttentionBase): 
+class RetNet(LinearAttentionBase):
 
     def __init__(
         self,
@@ -27,6 +27,7 @@ class RetNet(LinearAttentionBase):
         rope=False,
         init=None,
         conv_init=None,
+        shift_tokens=False,
         extra_shortcut=False,
         **kwargs,
     ):
@@ -46,6 +47,7 @@ class RetNet(LinearAttentionBase):
                          rope=rope,
                          init=init,
                          conv_init=conv_init,
+                         shift_tokens=shift_tokens,
                          **kwargs)
         self.extra_shortcut = extra_shortcut
         self.register_buffer("g", torch.log(1 - 2 ** (-5 - torch.arange(self.num_head, dtype=torch.float))))

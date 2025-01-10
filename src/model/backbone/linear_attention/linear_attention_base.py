@@ -9,7 +9,6 @@ from ....utils import config as util_config
 from ..util import apply_rotary_pos_emb, segsum
 
 
-
 class LinearAttentionBase(Base):
 
     def __init__(self,
@@ -27,6 +26,7 @@ class LinearAttentionBase(Base):
                  rope=False,
                  init=None,
                  conv_init=None,
+                 shift_tokens=False,
                  **kwargs):
         super().__init__()
         factory_kwargs = {
@@ -63,6 +63,7 @@ class LinearAttentionBase(Base):
 
         self.init = init
         self.conv_init = conv_init
+        self.shift_tokens = shift_tokens
         self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
@@ -84,13 +85,19 @@ class LinearAttentionBase(Base):
         return x, B, C
 
     def prepare_input(self, hidden_states, **kwargs):
+        if self.shift_tokens:
+            hidden_shift, hidden_pass = hidden_states.chunk(2, dim=-1)
+            hidden_shift = F.pad(hidden_shift, (0, 0, 1, -1), value=0.)
+            hidden_states = torch.cat((hidden_shift, hidden_pass), dim=-1)
+
         zxBC = self.in_proj(hidden_states)
         z, xBC = torch.split(zxBC, [self.d_v if self.out_gating else 0, self.d_v + 2 * self.d_qk], dim=-1)
         x, B, C = self.conv_bias_act_split(xBC)
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, self.num_head_qk, self.num_head_qk))]  # head format
         if self.num_head_qk != 1:
-            B = B.expand(x.shape[0], self.num_head, x.shape[2], x.shape[3])
-            C = C.expand(x.shape[0], self.num_head, x.shape[2], x.shape[3])
+            assert self.num_head % self.num_head_qk == 0
+            B = B.repeat(1, self.num_head // self.num_head_qk, 1, 1)
+            C = C.repeat(1, self.num_head // self.num_head_qk, 1, 1)
         if self.rope:
             C, B = self.apply_rope(C, B, **kwargs)
         return z, x, B, C
@@ -111,9 +118,8 @@ class LinearAttentionBase(Base):
 
         # quad out
         quad_qk = torch.einsum("balh,bath,balt->balt", C, B, score_segsum) # (b, a, l, t)
-        quad_out = torch.einsum("balt, batp -> balp", quad_qk, x)
         cum_out = quad_qk.sum(dim=-1, keepdim=True) # (b a l)
-        quad_out = quad_out / cum_out # cum_out or cum_out.abs()? 
+        quad_out = torch.einsum("balt, batp -> balp", quad_qk / (cum_out + 1e-10), x)
 
         # prepare_output
         final_out = self.prepare_output(quad_out, z) + block_shortcut
@@ -136,8 +142,9 @@ class LinearAttentionBase(Base):
             + f"{model_config.d_model}"
             + "s"
             + f"{model_config.num_head}"
-            + "e"
-            + f"{model_config.expand}"
             + "conv"
             + f"{model_config.conv}"
+            + "outgating"
+            + f"{model_config.out_gating}"
+
         )

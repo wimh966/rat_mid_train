@@ -14,7 +14,7 @@ class OffsetScale(nn.Module):
         self.beta = nn.Parameter(torch.zeros(expand_head, dim))
         nn.init.normal_(self.gamma, std = 0.02)
 
-    def forward(self, x): # (b l h)
+    def forward(self, x) -> torch.Tensor: # (b l h)
         out = torch.einsum("b l h, a h -> b l a h", x, self.gamma) + self.beta
         return rearrange(out, "b l a h -> b a l h")
 
@@ -39,6 +39,7 @@ class GatedAttention(LinearAttentionBase): # output gate, refer to the paper "tr
         init=None,
         conv_init=None,
         attn_fn="softmax",
+        shift_tokens=False,
         **kwargs,
     ):
         super().__init__(self,
@@ -56,12 +57,14 @@ class GatedAttention(LinearAttentionBase): # output gate, refer to the paper "tr
                          rope=rope,
                          init=init,
                          conv_init=conv_init,
+                         shift_tokens=shift_tokens,
                          **kwargs)
 
         assert attn_fn in ["softmax", "relusquared"], "You might need to change the causal mask used in the attention function"
         self.attn_fn = activation_registry[attn_fn]
         assert self.rope is True
         if self.num_head_qk != self.num_head:
+            assert self.num_head_qk % self.num_head == 0
             self.offset_q = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
             self.offset_k = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
         self.apply(lambda module: self._init_weights(module, init))
@@ -74,8 +77,8 @@ class GatedAttention(LinearAttentionBase): # output gate, refer to the paper "tr
         z, xBC = torch.split(zxBC, [self.d_v if self.out_gating else 0, self.d_v + 2 * self.d_qk], dim=-1)
         x, B, C = self.conv_bias_act_split(xBC)
         if self.num_head_qk != self.num_head:
-            B = rearrange(self.offset_k(B), "b e l (a h) -> b (e a) l h", a=self.num_head_qk)
-            C = rearrange(self.offset_q(C), "b e l (a h) -> b (e a) l h", a=self.num_head_qk)
+            B = rearrange(self.offset_k(B), "b e l (a h) -> b (e a) l h", a=self.num_head_qk).contiguous()
+            C = rearrange(self.offset_q(C), "b e l (a h) -> b (e a) l h", a=self.num_head_qk).contiguous()
             x = rearrange(x, "b l (a h) -> b a l h", a=self.num_head)
         else:
             x, B, C = map(lambda m: rearrange(m, "b l (a h) -> b a l h", a=self.num_head), (x, B, C))
@@ -93,32 +96,6 @@ class GatedAttention(LinearAttentionBase): # output gate, refer to the paper "tr
         mask = torch.tril(torch.ones(seq_len, seq_len, dtype=torch.bool, device="cuda"), diagonal=0)
         quad_qk = torch.einsum("balh,bath->balt", C, B).masked_fill(~mask, -torch.inf)  # (b, a, l, t)
         quad_qk = self.attn_fn(quad_qk, dim=-1, dtype=torch.float32).to(C.dtype)
-        quad_out = torch.einsum("balt, batp -> balp", quad_out, x)
+        quad_out = torch.einsum("balt, batp -> balp", quad_qk, x)
         final_out = self.prepare_output(quad_out, z) + block_shortcut
         return final_out, None
-
-    def step(self, hidden_states, state=None, **kwargs):
-        pass
-
-    def nflops(self, bs, seq_len): #TODO: check here, in fact. I'm not very sure
-        pass
-
-    @property
-    def nparams(
-        self,
-    ):
-        return sum([w.numel() for w in self.parameters()])
-
-    @staticmethod
-    def get_ckpt_name(model_config):
-        return (
-            model_config._name_
-            + "d"
-            + f"{model_config.d_model}"
-            + "s"
-            + f"{model_config.num_head}"
-            + "e"
-            + f"{model_config.expand}"
-            + "conv"
-            + f"{model_config.conv}"
-        )

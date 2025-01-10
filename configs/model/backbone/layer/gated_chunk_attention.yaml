@@ -10,7 +10,7 @@ bias: false
 d_conv: 4
 conv: false
 out_gating: false
-extra_norm: false
+extra_norm: true
 rope: true
 act_fn: silu # identity
 init: ${model.backbone.init}
@@ -18,4 +18,5 @@ conv_init:
   _name_: torch_uniform
 
 attn_fn: softmax
+shift_tokens: false
 chunk_size: 64

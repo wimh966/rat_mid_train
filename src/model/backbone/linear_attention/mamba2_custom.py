@@ -28,6 +28,7 @@ class Mamba2Custom(LinearAttentionBase):  # there can be some minor adjustment a
         rope=False,
         init=None,
         conv_init=None,
+        shift_tokens=False,
         extra_shortcut=False,
         chunk_size=256,
         **kwargs,
@@ -47,6 +48,7 @@ class Mamba2Custom(LinearAttentionBase):  # there can be some minor adjustment a
                          rope=rope,
                          init=init,
                          conv_init=conv_init,
+                         shift_tokens=shift_tokens,
                          **kwargs)
         self.chunk_size = chunk_size
         self.extra_shortcut = extra_shortcut

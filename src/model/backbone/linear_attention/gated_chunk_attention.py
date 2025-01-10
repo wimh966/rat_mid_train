@@ -100,7 +100,7 @@ class GatedChunkAttention(LinearAttentionBase):
         C_quad, B_quad = self.apply_rope(C_quad, B_quad, **kwargs)
         C_lin, B_lin = self.apply_rope(C_lin, B_lin, **kwargs)
 
-        x = rearrange(x, "b (c l) (a h) -> b a c l h", a=self.num_head, c=num_chunk)
+        x = rearrange(x, "b a (c l) h -> b a c l h", c=num_chunk)
         B_quad, B_lin, C_quad, C_lin = map(lambda m: rearrange(m, "b a (c l) h  -> b a c l h", c=num_chunk),
                                             (B_quad, B_lin, C_quad, C_lin))
         # inner chunk
