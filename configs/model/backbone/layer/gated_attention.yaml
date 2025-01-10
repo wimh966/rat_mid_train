@@ -1,17 +1,20 @@
 _name_: gated_attention
 d_model: ${model.backbone.d_model}
-expand: 1
+expand_qk: 1.0
+expand_v: 1.0
 d_head: 64
 num_head: ${eval:${.d_model} // ${.d_head}}
-reduced_qk: false
+num_head_qk: null
 k_channel: ${.d_head}
 bias: false
 d_conv: 4
 conv: false
 out_gating: false
 extra_norm: false
-attn_fn: softmax
+rope: true
 act_fn: silu # identity
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform
+
+attn_fn: softmax
