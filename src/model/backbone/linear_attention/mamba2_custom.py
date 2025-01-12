@@ -18,7 +18,7 @@ class Mamba2Custom(LinearAttentionBase):  # there can be some minor adjustment a
         expand_qk=1.0,
         expand_v=1.0,
         num_head=8,
-        num_head_qk=None,
+        num_head_qk=8,
         bias=False,
         conv=False,
         d_conv=4,
@@ -33,8 +33,7 @@ class Mamba2Custom(LinearAttentionBase):  # there can be some minor adjustment a
         chunk_size=256,
         **kwargs,
     ):
-        super().__init__(self,
-                         d_model=d_model,
+        super().__init__(d_model=d_model,
                          expand_qk=expand_qk,
                          expand_v=expand_v,
                          num_head=num_head,
@@ -85,7 +84,7 @@ class Mamba2Custom(LinearAttentionBase):  # there can be some minor adjustment a
         hidden_states = self.input_norm(hidden_states)
         seq_len = hidden_states.shape[-2]
         num_chunk = seq_len // self.chunk_size
-        z, x, B, C = self.prepare_input(hidden_states)
+        z, x, B, C = self.prepare_input(hidden_states, **kwargs)
         shortcut = x
         x, B, C = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C)]  # head format
 

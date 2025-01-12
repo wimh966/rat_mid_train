@@ -18,7 +18,7 @@ class mLSTM(LinearAttentionBase):
         expand_qk=1.0,
         expand_v=1.0,
         num_head=8,
-        num_head_qk=None,
+        num_head_qk=8,
         bias=False,
         conv=False,
         d_conv=4,
@@ -37,8 +37,7 @@ class mLSTM(LinearAttentionBase):
         extra_shortcut=False, # extra shortcut as in SSM
         **kwargs,
     ):
-        super().__init__(self,
-                         d_model=d_model,
+        super().__init__(d_model=d_model,
                          expand_qk=expand_qk,
                          expand_v=expand_v,
                          num_head=num_head,
@@ -52,7 +51,7 @@ class mLSTM(LinearAttentionBase):
                          rope=rope,
                          init=init,
                          conv_init=conv_init,
-                         shift_tokens=shift_tokens
+                         shift_tokens=shift_tokens,
                          **kwargs)
         device = kwargs.get("device", "cuda")
         dtype = kwargs.get("dtype", torch.float32)
@@ -101,7 +100,7 @@ class mLSTM(LinearAttentionBase):
         assert return_state is False
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
-        z, x, B, C = self.prepare_input(hidden_states)
+        z, x, B, C = self.prepare_input(hidden_states, **kwargs)
         C = C * self.d_head_qk ** -0.5
         shortcut = x
 

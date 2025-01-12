@@ -16,7 +16,7 @@ class LinearAttentionBase(Base):
                  expand_qk=1.0,
                  expand_v=1.0,
                  num_head=8,
-                 num_head_qk=None,
+                 num_head_qk=8,
                  bias=False,
                  conv=False,
                  d_conv=4,
@@ -37,7 +37,7 @@ class LinearAttentionBase(Base):
         self.d_v = int(d_model * expand_v)
         self.d_qk = int(d_model * expand_qk)
         self.num_head = num_head
-        self.num_head_qk = num_head_qk if num_head_qk is not None else self.num_head
+        self.num_head_qk = num_head_qk
         assert self.d_model % self.num_head == 0
         assert self.d_qk % self.num_head_qk == 0
         self.d_head_qk = self.d_qk // self.num_head_qk

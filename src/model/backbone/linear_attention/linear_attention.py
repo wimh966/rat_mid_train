@@ -17,7 +17,7 @@ class LinearAttention(LinearAttentionBase):
         expand_qk=1.0,
         expand_v=1.0,
         num_head=8,
-        num_head_qk=None,
+        num_head_qk=8,
         bias=False,
         conv=False,
         d_conv=4,
@@ -32,8 +32,7 @@ class LinearAttention(LinearAttentionBase):
         extra_shortcut=False,
         **kwargs,
     ):
-        super().__init__(self,
-                         d_model=d_model,
+        super().__init__(d_model=d_model,
                          expand_qk=expand_qk,
                          expand_v=expand_v,
                          num_head=num_head,
@@ -61,7 +60,6 @@ class LinearAttention(LinearAttentionBase):
             xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias).transpose(-1, -2)
         x, B, C = torch.split(xBC, [self.d_v, self.d_qk, self.d_qk], dim=-1)
         x = self.act_fn(x)
-        print("aaaa")
         if self.feature_fn == "elu":
             B = F.elu(B) + 1.0
             C = F.elu(C) + 1.0
@@ -87,8 +85,8 @@ class LinearAttention(LinearAttentionBase):
 
         # quad out
         quad_qk = torch.einsum("balh,bath,balt->balt", C, B, score_segsum) # (b, a, l, t)
-        cum_out = quad_qk.sum(dim=-1, keepdim=True) # (b a l)
+        cum_out = quad_qk.sum(dim=-1, keepdim=True).abs() # (b a l)
         quad_out = torch.einsum("balt, batp -> balp", quad_qk / (cum_out + 1e-10), x)
-        out = quad_out + shortcut if self.extra_shortcut else out
+        out = quad_out + shortcut if self.extra_shortcut else quad_out
         final_out = self.prepare_output(out, z) + block_shortcut
         return final_out, None

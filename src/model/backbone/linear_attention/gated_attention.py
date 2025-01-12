@@ -10,9 +10,14 @@ class OffsetScale(nn.Module):
 
     def __init__(self, dim, expand_head=1):
         super().__init__()
+        self.dim = dim
+        self.expand_head = expand_head
         self.gamma = nn.Parameter(torch.ones(expand_head, dim))
         self.beta = nn.Parameter(torch.zeros(expand_head, dim))
         nn.init.normal_(self.gamma, std = 0.02)
+
+    def __repr__(self):
+        return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_head}, gamma={self.gamma.shape}, beta={self.beta.shape})"
 
     def forward(self, x) -> torch.Tensor: # (b l h)
         out = torch.einsum("b l h, a h -> b l a h", x, self.gamma) + self.beta
@@ -28,7 +33,7 @@ class GatedAttention(LinearAttentionBase): # output gate, refer to the paper "tr
         expand_qk=1.0,
         expand_v=1.0,
         num_head=8,
-        num_head_qk=None,
+        num_head_qk=8,
         bias=False,
         conv=False,
         d_conv=4,
@@ -42,8 +47,7 @@ class GatedAttention(LinearAttentionBase): # output gate, refer to the paper "tr
         shift_tokens=False,
         **kwargs,
     ):
-        super().__init__(self,
-                         d_model=d_model,
+        super().__init__(d_model=d_model,
                          expand_qk=expand_qk,
                          expand_v=expand_v,
                          num_head=num_head,
@@ -73,6 +77,11 @@ class GatedAttention(LinearAttentionBase): # output gate, refer to the paper "tr
         super()._init_weights(module, init_config)
 
     def prepare_input(self, hidden_states, **kwargs):
+        if self.shift_tokens:
+            hidden_shift, hidden_pass = hidden_states.chunk(2, dim=-1)
+            hidden_shift = F.pad(hidden_shift, (0, 0, 1, -1), value=0.)
+            hidden_states = torch.cat((hidden_shift, hidden_pass), dim=-1)
+
         zxBC = self.in_proj(hidden_states)
         z, xBC = torch.split(zxBC, [self.d_v if self.out_gating else 0, self.d_v + 2 * self.d_qk], dim=-1)
         x, B, C = self.conv_bias_act_split(xBC)
@@ -91,7 +100,7 @@ class GatedAttention(LinearAttentionBase): # output gate, refer to the paper "tr
         block_shortcut = hidden_states
         seq_len = hidden_states.shape[-2]
         hidden_states = self.input_norm(hidden_states)
-        z, x, B, C = self.prepare_input(hidden_states)
+        z, x, B, C = self.prepare_input(hidden_states, **kwargs)
         C = C * self.d_head_qk ** -0.5
         mask = torch.tril(torch.ones(seq_len, seq_len, dtype=torch.bool, device="cuda"), diagonal=0)
         quad_qk = torch.einsum("balh,bath->balt", C, B).masked_fill(~mask, -torch.inf)  # (b, a, l, t)

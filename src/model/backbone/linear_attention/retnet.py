@@ -17,7 +17,7 @@ class RetNet(LinearAttentionBase):
         expand_qk=1.0,
         expand_v=1.0,
         num_head=8,
-        num_head_qk=None,
+        num_head_qk=8,
         bias=False,
         conv=False,
         d_conv=4,
@@ -32,8 +32,7 @@ class RetNet(LinearAttentionBase):
         **kwargs,
     ):
 
-        super().__init__(self,
-                         d_model=d_model,
+        super().__init__(d_model=d_model,
                          expand_qk=expand_qk,
                          expand_v=expand_v,
                          num_head=num_head,

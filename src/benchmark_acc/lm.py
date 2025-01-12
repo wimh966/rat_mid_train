@@ -39,15 +39,20 @@ def main(config):
     print("Finish Training!")
     print("Begin to validate!")
     loss, metrics = trainer.validate()
+    final_val_results = {}
+    final_val_results["result_loss"] = round(loss, 4)
     print("the validation loss is {:.4f}".format(loss))
     for k, v in metrics.items():
+        final_val_results[f"result_{k}"] = round(v, 2)
         print("metric {} is {:.4f}".format(k, v))
+    wandb.log(final_val_results)
     if gpu_id in [-1, 0] and config.wandb_use:
         wandb.finish()
 
 
 if __name__ == "__main__":
     OmegaConf.register_new_resolver("eval", eval)
+    OmegaConf.register_new_resolver("int", int)
     gpu_id = int(os.getenv("RANK", -1))
     world_size = int(os.getenv("WORLD_SIZE", 1))
     local_rank = int(os.getenv("LOCAL_RANK", -1))
