@@ -62,14 +62,27 @@ class mLSTM(LinearAttentionBase):
         self.fgate_fn = activation_registry.get(fgate_fn, fgate_fn)
         self.igate_fn = activation_registry.get(igate_fn, igate_fn)
         self.outgate_fn = activation_registry.get(outgate_fn, outgate_fn)
+        if self.fgate_fn == "sigmoid_double":
+            assert self.igate_fn == "bind"
+            self.gate_proj = nn.Linear(2 * self.d_model, self.num_head, bias=gate_bias, device=device, dtype=dtype)
+        if self.igate_fn == "bind":
+            assert self.fgate_fn in [torch.sigmoid, "sigmoid_double"], "bind requires the gate to be sigmoid"
         self.ifgate_cap = ifgate_cap
         self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
 
-    def forward_gate(self, gates):
-        gates = self.soft_cap(gates, cap_value=self.ifgate_cap)
+    def prepare_gate(self, hidden_states):
+        if self.fgate_fn == "sigmoid_double":
+            hidden_shift = F.pad(hidden_states, (0, 0, 1, -1), value=0.)
+            gates = self.gate_proj(torch.cat([hidden_states, hidden_shift], dim=-1)).transpose(-1, -2)
+            f_gate = torch.sigmoid(gates)
+            i_gate = 1.0 - f_gate
+            return torch.log(f_gate + 1.0e-10), torch.log(i_gate + 1.0e-10)
+
+        gates = self.gate_proj(hidden_states)
+        # gates = self.soft_cap(gates, cap_value=self.ifgate_cap)
         f_gate, i_gate = map(lambda m: rearrange(m, "b l a -> b a l"), (gates[..., :self.num_head], gates[..., self.num_head:]))
         def apply_gate_fn(x, gate_fn):
             if gate_fn == torch.sigmoid:
@@ -79,7 +92,6 @@ class mLSTM(LinearAttentionBase):
             else:
                 return torch.log(gate_fn(x) + 1.0e-10)
         if self.igate_fn == "bind":
-            assert self.fgate_fn == torch.sigmoid, "bind requires the gate to be sigmoid"
             f_gate = self.fgate_fn(f_gate)
             i_gate = 1.0 - f_gate
             return torch.log(f_gate + 1.0e-10), torch.log(i_gate + 1.0e-10)
@@ -104,8 +116,7 @@ class mLSTM(LinearAttentionBase):
         C = C * self.d_head_qk ** -0.5
         shortcut = x
 
-        gates = self.gate_proj(hidden_states)
-        f_gate, i_gate = self.forward_gate(gates) # (b a l)
+        f_gate, i_gate = self.prepare_gate(hidden_states) # (b a l)
         log_score_segsum = segsum(f_gate, i_gate)
         max_log_score_perrow = torch.max(log_score_segsum, dim=-1, keepdim=True).values
         score_segsum = torch.exp(log_score_segsum - max_log_score_perrow)

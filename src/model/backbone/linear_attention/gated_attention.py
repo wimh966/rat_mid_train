@@ -68,7 +68,7 @@ class GatedAttention(LinearAttentionBase): # output gate, refer to the paper "tr
         self.attn_fn = activation_registry[attn_fn]
         assert self.rope is True
         if self.num_head_qk != self.num_head:
-            assert self.num_head_qk % self.num_head == 0
+            assert self.num_head % self.num_head_qk == 0
             self.offset_q = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
             self.offset_k = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
         self.apply(lambda module: self._init_weights(module, init))
