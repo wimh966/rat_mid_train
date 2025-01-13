@@ -4,24 +4,8 @@ import torch.nn.functional as F
 from einops import rearrange, repeat
 from .linear_attention_base import LinearAttentionBase
 from ....utils.registry import layer_registry, activation_registry
+from ..util import OffsetScale
 
-
-class OffsetScale(nn.Module):
-
-    def __init__(self, dim, expand_head=1):
-        super().__init__()
-        self.dim = dim
-        self.expand_head = expand_head
-        self.gamma = nn.Parameter(torch.ones(expand_head, dim))
-        self.beta = nn.Parameter(torch.zeros(expand_head, dim))
-        nn.init.normal_(self.gamma, std = 0.02)
-
-    def __repr__(self):
-        return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_head}, gamma={self.gamma.shape}, beta={self.beta.shape})"
-
-    def forward(self, x) -> torch.Tensor: # (b l h)
-        out = torch.einsum("b l h, a h -> b l a h", x, self.gamma) + self.beta
-        return rearrange(out, "b l a h -> b a l h")
 
 
 @layer_registry.register("gated_attention")
@@ -45,6 +29,7 @@ class GatedAttention(LinearAttentionBase): # output gate, refer to the paper "tr
         conv_init=None,
         attn_fn="softmax",
         shift_tokens=False,
+        use_offsetscale=False,
         **kwargs,
     ):
         super().__init__(d_model=d_model,
@@ -62,38 +47,19 @@ class GatedAttention(LinearAttentionBase): # output gate, refer to the paper "tr
                          init=init,
                          conv_init=conv_init,
                          shift_tokens=shift_tokens,
+                         use_offsetscale=use_offsetscale,
                          **kwargs)
-
         assert attn_fn in ["softmax", "relusquared"], "You might need to change the causal mask used in the attention function"
         self.attn_fn = activation_registry[attn_fn]
         assert self.rope is True
         if self.num_head_qk != self.num_head:
-            assert self.num_head % self.num_head_qk == 0
+            assert self.use_offsetscale is True
             self.offset_q = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
             self.offset_k = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
         self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
-
-    def prepare_input(self, hidden_states, **kwargs):
-        if self.shift_tokens:
-            hidden_shift, hidden_pass = hidden_states.chunk(2, dim=-1)
-            hidden_shift = F.pad(hidden_shift, (0, 0, 1, -1), value=0.)
-            hidden_states = torch.cat((hidden_shift, hidden_pass), dim=-1)
-
-        zxBC = self.in_proj(hidden_states)
-        z, xBC = torch.split(zxBC, [self.d_v if self.out_gating else 0, self.d_v + 2 * self.d_qk], dim=-1)
-        x, B, C = self.conv_bias_act_split(xBC)
-        if self.num_head_qk != self.num_head:
-            B = rearrange(self.offset_k(B), "b e l (a h) -> b (e a) l h", a=self.num_head_qk).contiguous()
-            C = rearrange(self.offset_q(C), "b e l (a h) -> b (e a) l h", a=self.num_head_qk).contiguous()
-            x = rearrange(x, "b l (a h) -> b a l h", a=self.num_head)
-        else:
-            x, B, C = map(lambda m: rearrange(m, "b l (a h) -> b a l h", a=self.num_head), (x, B, C))
-        if self.rope:
-            C, B = self.apply_rope(C, B, **kwargs)
-        return z, x, B, C
 
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False

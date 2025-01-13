@@ -1,5 +1,6 @@
 import torch
-from einops import repeat
+import torch.nn as nn
+from einops import repeat, rearrange
 
 
 def rotate_half(x):
@@ -26,3 +27,21 @@ def segsum(x: torch.Tensor, y: torch.Tensor=None):  # produce sum in the manner 
     mask = torch.tril(torch.ones(T, T, dtype=torch.bool, device=x.device), diagonal=0)
     x_segsum = x_segsum.masked_fill(~mask, -torch.inf)
     return x_segsum
+
+
+class OffsetScale(nn.Module):
+
+    def __init__(self, dim, expand_head=1):
+        super().__init__()
+        self.dim = dim
+        self.expand_head = expand_head
+        self.gamma = nn.Parameter(torch.ones(expand_head, dim))
+        self.beta = nn.Parameter(torch.zeros(expand_head, dim))
+        nn.init.normal_(self.gamma, std = 0.02)
+
+    def __repr__(self):
+        return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_head}, gamma={self.gamma.shape}, beta={self.beta.shape})"
+
+    def forward(self, x) -> torch.Tensor: # (b l h)
+        out = torch.einsum("b l h, a h -> b l a h", x, self.gamma) + self.beta
+        return rearrange(out, "b l a h -> b a l h")

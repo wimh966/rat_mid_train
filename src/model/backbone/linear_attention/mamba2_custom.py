@@ -6,7 +6,7 @@ import torch.nn.functional as F
 from einops import rearrange, repeat
 from .linear_attention_base import LinearAttentionBase
 from ....utils.registry import layer_registry
-from ..util import apply_rotary_pos_emb, segsum
+from ..util import apply_rotary_pos_emb, segsum, OffsetScale
 
 
 @layer_registry.register("mamba2_custom")
@@ -31,6 +31,7 @@ class Mamba2Custom(LinearAttentionBase):  # there can be some minor adjustment a
         shift_tokens=False,
         extra_shortcut=False,
         chunk_size=256,
+        use_offsetscale=False,
         **kwargs,
     ):
         super().__init__(d_model=d_model,
@@ -48,6 +49,7 @@ class Mamba2Custom(LinearAttentionBase):  # there can be some minor adjustment a
                          init=init,
                          conv_init=conv_init,
                          shift_tokens=shift_tokens,
+                         use_offsetscale=use_offsetscale,
                          **kwargs)
         self.chunk_size = chunk_size
         self.extra_shortcut = extra_shortcut
@@ -72,6 +74,10 @@ class Mamba2Custom(LinearAttentionBase):  # there can be some minor adjustment a
         # Just to be explicit. Without this we already don't put wd on dt_bias because of the check
         # name.endswith("bias") in param_grouping.py
         self.dt_bias._no_weight_decay = True
+
+        if self.num_head_qk != self.num_head and self.use_offsetscale:
+            self.offset_q = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
+            self.offset_k = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
 
         self.apply(lambda module: self._init_weights(module, init))
 

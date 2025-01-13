@@ -5,7 +5,7 @@ import torch.nn.functional as F
 from einops import rearrange, repeat
 from .linear_attention_base import LinearAttentionBase
 from ....utils.registry import layer_registry, activation_registry
-from ..util import apply_rotary_pos_emb, segsum
+from ..util import apply_rotary_pos_emb, segsum, OffsetScale
 
 
 # exp gating & numeric stablization, special bias for gating, norm out, forget and input gate
@@ -35,6 +35,7 @@ class mLSTM(LinearAttentionBase):
         outgate_fn="sigmoid", # silu, sigmoid
         ifgate_cap=None,
         extra_shortcut=False, # extra shortcut as in SSM
+        use_offsetscale=False,
         **kwargs,
     ):
         super().__init__(d_model=d_model,
@@ -52,6 +53,7 @@ class mLSTM(LinearAttentionBase):
                          init=init,
                          conv_init=conv_init,
                          shift_tokens=shift_tokens,
+                         use_offsetscale=use_offsetscale,
                          **kwargs)
         device = kwargs.get("device", "cuda")
         dtype = kwargs.get("dtype", torch.float32)
@@ -68,10 +70,17 @@ class mLSTM(LinearAttentionBase):
         if self.igate_fn == "bind":
             assert self.fgate_fn in [torch.sigmoid, "sigmoid_double"], "bind requires the gate to be sigmoid"
         self.ifgate_cap = ifgate_cap
+        if self.num_head_qk != self.num_head and self.use_offsetscale:
+            self.offset_q = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
+            self.offset_k = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
         self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
+        if getattr(self.gate_proj, "bias", None) is not None:
+            torch.nn.init.zeros_(self.gate_proj.weight)
+            self.gate_proj.bias.data[: self.num_head] = torch.linspace(3, 6, self.num_head)
+            torch.nn.init.normal_(self.gate_proj.bias[self.num_head:], mean=0.0, std=0.1)
 
     def prepare_gate(self, hidden_states):
         if self.fgate_fn == "sigmoid_double":

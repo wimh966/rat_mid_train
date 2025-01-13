@@ -5,7 +5,7 @@ import torch.nn.functional as F
 from einops import rearrange, repeat
 from .linear_attention_base import LinearAttentionBase
 from ....utils.registry import layer_registry, init_registry, activation_registry, norm_registry
-from ..util import apply_rotary_pos_emb, segsum
+from ..util import apply_rotary_pos_emb, segsum, OffsetScale
 
 
 @layer_registry.register("retnet")
@@ -29,6 +29,7 @@ class RetNet(LinearAttentionBase):
         conv_init=None,
         shift_tokens=False,
         extra_shortcut=False,
+        use_offsetscale=False,
         **kwargs,
     ):
 
@@ -47,9 +48,13 @@ class RetNet(LinearAttentionBase):
                          init=init,
                          conv_init=conv_init,
                          shift_tokens=shift_tokens,
+                         use_offsetscale=use_offsetscale,
                          **kwargs)
         self.extra_shortcut = extra_shortcut
         self.register_buffer("g", torch.log(1 - 2 ** (-5 - torch.arange(self.num_head, dtype=torch.float))))
+        if self.num_head_qk != self.num_head and self.use_offsetscale:
+            self.offset_q = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
+            self.offset_k = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
         self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):

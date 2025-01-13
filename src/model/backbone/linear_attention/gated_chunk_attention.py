@@ -1,27 +1,9 @@
 import torch
-import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange, repeat
 from .linear_attention_base import LinearAttentionBase
 from ....utils.registry import layer_registry, activation_registry
-
-
-class OffsetScale(nn.Module):
-
-    def __init__(self, dim, expand_head=1):
-        super().__init__()
-        self.dim = dim
-        self.expand_head = expand_head
-        self.gamma = nn.Parameter(torch.ones(expand_head, dim))
-        self.beta = nn.Parameter(torch.zeros(expand_head, dim))
-        nn.init.normal_(self.gamma, std = 0.02)
-
-    def __repr__(self):
-        return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_head}, gamma={self.gamma.shape}, beta={self.beta.shape})"
-
-    def forward(self, x) -> torch.Tensor:
-        out = torch.einsum('b l h, a h -> b l a h', x, self.gamma) + self.beta
-        return rearrange(out, "b l a h -> b a l h")
+from ..util import OffsetScale
 
 
 @layer_registry.register("gated_chunk_attention")
@@ -45,6 +27,7 @@ class GatedChunkAttention(LinearAttentionBase):
         conv_init=None,
         attn_fn="softmax",
         chunk_size=64,
+        use_offsetscale=False,
         **kwargs,
     ):
         super().__init__(d_model=d_model,
@@ -61,6 +44,7 @@ class GatedChunkAttention(LinearAttentionBase):
                          rope=rope,
                          init=init,
                          conv_init=conv_init,
+                         use_offsetscale=use_offsetscale,
                          **kwargs)
         self.chunk_size = chunk_size
         assert attn_fn in ["softmax", "relusquared"], "You might need to change the causal mask used in the attention function"
@@ -71,7 +55,6 @@ class GatedChunkAttention(LinearAttentionBase):
         if self.num_head_qk != 2 * self.num_head:
             self.offset_q = OffsetScale(self.d_qk, 2 * self.num_head // self.num_head_qk)
             self.offset_k = OffsetScale(self.d_qk, 2 * self.num_head // self.num_head_qk)
-
         self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
@@ -91,7 +74,7 @@ class GatedChunkAttention(LinearAttentionBase):
             C = rearrange(self.offset_q(C), "b e l (a h) -> b (a e) l h", a=self.num_head_qk).contiguous()
             x = rearrange(x, "b l (a h) -> b a l h", a=self.num_head)
         else:
-            x, B, C = map(lambda m: rearrange(m, "b l (a h) -> b a l h", a=self.num_head), (x, B, C))
+            x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, self.num_head_qk, self.num_head_qk))] 
         if self.rope:
             C, B = self.apply_rope(C, B, **kwargs)
         return z, x, B, C
@@ -106,8 +89,6 @@ class GatedChunkAttention(LinearAttentionBase):
         z, x, B, C = self.prepare_input(hidden_states, **kwargs)
         B_quad, B_lin = B[:, :self.num_head], B[:, self.num_head:]
         C_quad, C_lin = C[:, :self.num_head], C[:, self.num_head:]
-        C_quad, B_quad = self.apply_rope(C_quad, B_quad, **kwargs)
-        C_lin, B_lin = self.apply_rope(C_lin, B_lin, **kwargs)
 
         x = rearrange(x, "b a (c l) h -> b a c l h", c=num_chunk)
         B_quad, B_lin, C_quad, C_lin = map(lambda m: rearrange(m, "b a (c l) h  -> b a c l h", c=num_chunk),

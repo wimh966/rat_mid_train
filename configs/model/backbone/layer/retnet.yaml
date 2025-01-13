@@ -17,4 +17,6 @@ init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform
 shift_tokens: false
+
 extra_shortcut: false
+use_offsetscale: false

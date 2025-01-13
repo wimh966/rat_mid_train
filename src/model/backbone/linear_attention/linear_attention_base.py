@@ -27,6 +27,7 @@ class LinearAttentionBase(Base):
                  init=None,
                  conv_init=None,
                  shift_tokens=False,
+                 use_offsetscale=False,
                  **kwargs):
         super().__init__()
         factory_kwargs = {
@@ -64,7 +65,10 @@ class LinearAttentionBase(Base):
         self.init = init
         self.conv_init = conv_init
         self.shift_tokens = shift_tokens
-        self.apply(lambda module: self._init_weights(module, init))
+        self.use_offsetscale = use_offsetscale
+        if self.use_offsetscale:
+            self.offset_q = self.offset_k = None
+        # self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
         super()._init_weights(module, init_config)
@@ -93,11 +97,13 @@ class LinearAttentionBase(Base):
         zxBC = self.in_proj(hidden_states)
         z, xBC = torch.split(zxBC, [self.d_v if self.out_gating else 0, self.d_v + 2 * self.d_qk], dim=-1)
         x, B, C = self.conv_bias_act_split(xBC)
-        x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, self.num_head_qk, self.num_head_qk))]  # head format
-        if self.num_head_qk != 1:
-            assert self.num_head % self.num_head_qk == 0
-            B = B.repeat(1, self.num_head // self.num_head_qk, 1, 1)
-            C = C.repeat(1, self.num_head // self.num_head_qk, 1, 1)
+        x = rearrange(x, "b l (a h) -> b a l h", a=self.num_head)
+        if self.num_head_qk != self.num_head and self.use_offsetscale:
+            B = rearrange(self.offset_k(B), "b e l (a h) -> b (e a) l h", a=self.num_head_qk).contiguous()
+            C = rearrange(self.offset_q(C), "b e l (a h) -> b (e a) l h", a=self.num_head_qk).contiguous()
+        else:
+            B = rearrange(B, "b l (a h) -> b a l h", a=self.num_head_qk).repeat(1, self.num_head // self.num_head_qk, 1, 1)
+            C = rearrange(C, "b l (a h) -> b a l h", a=self.num_head_qk).repeat(1, self.num_head // self.num_head_qk, 1, 1)
         if self.rope:
             C, B = self.apply_rope(C, B, **kwargs)
         return z, x, B, C
