@@ -31,6 +31,7 @@ class LMTrainer(trainer.Trainer):
             len(self.config.task.metric_names) == 1
             and self.config.task.metric_names[0] in ["ppl", "acc"]
         )
+
     def build_dataloader(
         self,
     ):
