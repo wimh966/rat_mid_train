@@ -34,46 +34,25 @@ class BaseTask(nn.Module):
 
     def __init__(
         self,
-        model_config=None,
         loss=None,
-        metric_names=[],
+        metric=None,
+        model_config=None,
         **kwargs,  # device and dtype
     ):
         super().__init__()
         self.model_config = model_config
-        self.loss = util_config.instantiate(metric_registry, loss, partial=True)  # just a function here without any invokation
-        self.metric_names = metric_names
-        self.metric_funcs = [util_config.instantiate(metric_registry, m, partial=True) for m in metric_names]
+        self.loss = util_config.instantiate(metric_registry, loss)  # just a function here without any invokation
+        self.metric = util_config.instantiate(metric_registry, metric)
         self.embedding = util_config.instantiate(embedding_registry, self.model_config.embedding, **kwargs)
         self.backbone = util_config.instantiate(backbone_registry, self.model_config.backbone, **kwargs)
         self.head = util_config.instantiate(head_registry, self.model_config.head, **kwargs)
 
     @property
-    def nparams(
-        self,
-    ):
+    def nparams(self, ):
         return self.embedding.nparams
-        # + self.backbone.nparams + self.head.nparams
 
-    def nflops(
-        self,
-    ):
+    def nflops(self, ):
         return self.embedding.nflops() + self.backbone.nflops() + self.head.nflops()
-
-    # TODO: only tested cross_entropy
-    def get_loss(self, prediction=None, labels=None):
-        return self.loss(prediction, labels)
-
-    def get_metrics(self, loss, prediction, labels):
-        metrics = {}
-        for m, func in zip(self.metric_names, self.metric_funcs):
-            if m in ["ppl"]:
-                metrics[m] = func(loss)
-            elif m in ["acc"]:
-                metrics[m] = func(prediction, labels)
-            else:
-                raise NotImplementedError
-        return metrics
 
     def forward(self, inputs, **kwargs):
         pass
@@ -90,65 +69,40 @@ class BaseTask(nn.Module):
             + "-" + head_registry.get(head_name).get_ckpt_name(model_config.head)
         )
 
-    def print_info(
-        self,
-    ):
+    def print_info(self,):
         pass
 
 
 @task_registry.register("lm")
 class LMTask(BaseTask):
 
-    def __init__(
-        self,
-        model_config=None,
-        loss=None,
-        metric_names=[],
-        **kwargs,  # might be something like device and dtype to initialize model
-    ):
-        super().__init__(model_config, loss, metric_names, **kwargs)
+    def __init__(self, loss=None, metric=None, model_config=None, **kwargs):
+        super().__init__(loss, metric, model_config, **kwargs)
         self.tie_embedding = kwargs.get("tie_embedding", False)
         if self.tie_embedding:
-            assert hasattr(self.head, "vocab_head") and hasattr(
-                self.embedding, "vocab_embedding"
-            )
+            assert hasattr(self.head, "vocab_head") and hasattr(self.embedding, "vocab_embedding")
             assert self.head.d_output == self.embedding.d_input
             self.head.vocab_head.weight = self.embedding.vocab_embedding.weight
 
-    def forward(
-        self, input_ids: torch.LongTensor = None, seq_start=0, return_state=False
-    ):
-        embedding_out, kwargs = self.embedding(
-            input_ids, seq_start
-        )  # transfer something like rotary embedding
-        backbone_out, states = self.backbone(
-            embedding_out, return_state=return_state, **kwargs
-        )
+    def forward(self, input_ids: torch.LongTensor = None, seq_start=0, return_state=False):
+        embedding_out, kwargs = self.embedding(input_ids, seq_start)
+        backbone_out, states = self.backbone(embedding_out, return_state=return_state, **kwargs)
         final_out = self.head(backbone_out)
         return final_out, states
 
+    def get_loss(self, preds, labels):
+        preds = preds.view(-1, preds.shape[-1])
+        labels = labels.view(-1)
+        return self.loss(preds, labels)
+
     @property
-    def nparams(
-        self,
-    ):
-        if self.tie_embedding:
-            return (
-                self.embedding.nparams
-                + self.backbone.nparams
-                + self.head.nparams
-                - self.head.vocab_head.weight.numel()
-            )
-        return self.embedding.nparams + self.backbone.nparams + self.head.nparams
+    def nparams(self, ):
+        return self.embedding.nparams + self.backbone.nparams + self.head.nparams - (self.head.vocab_head.weight.numel() if self.tie_embedding else 0)
 
     def nflops(self, bs, seq_len):
         return self.embedding.nflops(bs, seq_len) + self.backbone.nflops(bs, seq_len) + self.head.nflops(bs, seq_len)
 
-    def step(
-        self,
-        input_ids: torch.LongTensor = None,
-        states: torch.Tensor = None,
-        seq_start=0,
-    ):  # input_ids (B, 1, D)
+    def step(self, input_ids: torch.LongTensor = None, states: torch.Tensor = None, seq_start=0):
         embedding_out, *kwargs = self.embedding.step(input_ids, seq_start)
         backbone_out, states = self.backbone.step(embedding_out, states=states, **kwargs)
         final_out = self.head.step(backbone_out)

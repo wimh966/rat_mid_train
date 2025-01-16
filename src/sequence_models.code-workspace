@@ -23,6 +23,9 @@
 		},
 		{
 			"path": "../../mamba-recall"
+		},
+		{
+			"path": "../../mad-lab"
 		}
 	],
 	"settings": {

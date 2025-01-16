@@ -17,7 +17,7 @@ from src.utils.registry import get_all_registries
 registries = get_all_registries()
 import src.model
 import src.task
-import src.optimization
+import src.optim
 import src.data  # to load all the things into registries
 
 for registry in registries:
@@ -38,14 +38,11 @@ def main(config):
         dist.barrier()
     print("Finish Training!")
     print("Begin to validate!")
-    loss, metrics = trainer.validate()
+    loss, val_metric = trainer.validate()
     final_val_results = {}
     final_val_results["result_loss"] = round(loss, 4)
-    print("the validation loss is {:.4f}".format(loss))
-    for k, v in metrics.items():
-        final_val_results[f"result_{k}"] = round(v, 2)
-        print("metric {} is {:.4f}".format(k, v))
-    wandb.log(final_val_results)
+    final_val_results[f"result_metric"] = val_metric
+    print("validation loss is {:.4f} and metric is {}".format(loss, val_metric))
     if gpu_id in [-1, 0] and config.wandb_use:
         wandb.finish()
 

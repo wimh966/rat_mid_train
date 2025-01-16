@@ -1,0 +1,17 @@
+_name_: mad
+seq_len: 128
+vocab_size: 16
+batch_size: 128
+main_path: /claire-rcp-scratch/shared/xwei/dataset/mad_new/t-FR_vs-16_sl-128_ntr-12800_nte-1280_km-3_vm-3_mq-1_fn-0#0_nvs-0_ntc-0_s-12345
+# it's easy for llama tokenizer to get overfitting for wikitext-103
+train:
+  _name_: mad
+  tokenized_file_path: ${..main_path}/train
+  batch_size: ${..batch_size}
+  vocab_size: ${..vocab_size}
+  seed: ${trainer.seed}
+val:
+  _name_: mad
+  tokenized_file_path: ${..main_path}/test
+  batch_size: ${..batch_size}
+  vocab_size: ${..vocab_size}
