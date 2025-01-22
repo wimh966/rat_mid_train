@@ -19,8 +19,9 @@ class MadDataset(torch.utils.data.Dataset):
             # inputs (B, L)
             # targets (B, L)
             # the preprocess makes the seq_len into -1, thus to enable faster computation, we pad 1 back
-            self.inputs = F.pad(self.inputs, (0, 1), value=0)
-            self.targets = F.pad(self.targets, (0, 1), value=-100)
+            if self.inputs.shape[-1] % 32 != 0:
+                self.inputs = F.pad(self.inputs, (0, 1), value=0)
+                self.targets = F.pad(self.targets, (0, 1), value=-100)
 
     def __getitem__(self, idx):
         assert self.inputs is not None, 'no data generated yet; call self.generate_data!'
