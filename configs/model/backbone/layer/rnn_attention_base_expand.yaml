@@ -14,6 +14,8 @@ conv: false
 out_gating: false
 extra_norm: true
 rope: true
+share_mode: "no"
+same_gating: false
 act_fn: silu # identity
 init: ${model.backbone.init}
 conv_init:
