@@ -110,7 +110,7 @@ class LinearAttentionBase(Base):
 
     def prepare_output(self, out, z=None): # (out: b a l p) 
         out = self.extra_norm(out) if self.extra_norm is not None else rearrange(out, "b a l p-> b l (a p)")
-        out = F.silu(z) * out if self.out_gating else out
+        out = torch.sigmoid(z) * out if self.out_gating else out
         return self.out_proj(out)
 
     def forward(self, hidden_states, return_state=False, **kwargs):

@@ -97,6 +97,10 @@ class RNNAttentionBaseExpand(Base):
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)
+        if getattr(self.gate_proj, "bias", None) is not None and self.chunk_size != 1:
+            torch.nn.init.uniform_(self.gate_proj.bias.data[:2 * self.num_head], 1, self.chunk_size - 1)
+            self.gate_proj.bias.data[:2 * self.num_head] = torch.log(self.gate_proj.bias.data[:2 * self.num_head])
+            self.gate_proj.bias.data[2 * self.num_head:] = -self.gate_proj.bias.data[: 2 * self.num_head]
 
     def conv_bias_act_split(self, xBCQK):
         if self.conv:
@@ -111,7 +115,7 @@ class RNNAttentionBaseExpand(Base):
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
     def prepare_gate(self, hidden_states):
-        gates = self.gate_proj(hidden_states)
+        gates = self.gate_proj(hidden_states) # (b l a)
         f_gate, i_gate = map(lambda m: rearrange(m, "b l a -> b a l"), (gates[..., :2 * self.num_head], gates[..., 2 * self.num_head:]))
         def apply_gate_fn(x, gate_fn):
             if gate_fn == torch.sigmoid:
@@ -135,7 +139,7 @@ class RNNAttentionBaseExpand(Base):
 
     def prepare_output(self, out, z=None): # (out: b a l p) 
         out = self.extra_norm(out) if self.extra_norm is not None else rearrange(out, "b a l p-> b l (a p)")
-        out = F.silu(z) * out if self.out_gating else out
+        out = torch.sigmoid(z) * out if self.out_gating else out
         return self.out_proj(out)
 
     def forward(self, hidden_states, return_state=False, **kwargs):

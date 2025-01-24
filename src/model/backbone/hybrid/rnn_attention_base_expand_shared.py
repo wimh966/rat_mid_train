@@ -31,7 +31,7 @@ class RNNAttentionBaseExpandShared(Base):
         gate_bias=False,
         fgate_fn="sigmoid", # exp, sigmoid, igate: exp, fgate: sigmoid
         igate_fn="sigmoid", # exp, sigmoid, bind
-        outgate_fn="silu", # silu, sigmoid
+        outgate_fn="sigmoid", # silu, sigmoid
         extra_shortcut=False, # extra shortcut as in SSM
         chunk_size=32,
         **kwargs,
@@ -90,6 +90,10 @@ class RNNAttentionBaseExpandShared(Base):
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)
+        if getattr(self.gate_proj, "bias", None) is not None and self.chunk_size != 1:
+            torch.nn.init.uniform_(self.gate_proj.bias.data[:2 * self.num_head], 1, self.chunk_size - 1)
+            self.gate_proj.bias.data[:2 * self.num_head] = torch.log(self.gate_proj.bias.data[:2 * self.num_head])
+            self.gate_proj.bias.data[2 * self.num_head:] = -self.gate_proj.bias.data[: 2 * self.num_head]
 
     def conv_bias_act_split(self, xQK):
         if self.conv:
@@ -120,9 +124,12 @@ class RNNAttentionBaseExpandShared(Base):
         zxQK = self.in_proj(hidden_states)
         z, xQK = torch.split(zxQK, [self.d_v if self.out_gating else 0, self.d_v + 2 * self.d_qk], dim=-1)
         x, Q, K = self.conv_bias_act_split(xQK)
-        # Here
-        x, Q, K = [rearrange(m, "b l (a h) -> b a l h", a=head)
-                         for m, head in zip((x, B, C, Q, K), (self.num_head, self.num_head_qk, self.num_head_qk))]
+        expanded_Q = self.offset_q(Q)
+        expanded_K = self.offset_k(K)
+        B, K = expanded_K[:, 0], expanded_K[:, 1]
+        C, Q = expanded_Q[:, 0], expanded_Q[:, 1]
+        x, B, C, Q, K = [rearrange(m, "b l (a h) -> b a l h", a=head)
+                         for m, head in zip((x, B, C, Q, K), (self.num_head, self.num_head_qk, self.num_head_qk, self.num_head_qk, self.num_head_qk))]
         Q, K = self.apply_rope(Q, K, **kwargs)
         if self.rope:
             C, B = self.apply_rope(C, B, **kwargs)
@@ -130,7 +137,7 @@ class RNNAttentionBaseExpandShared(Base):
 
     def prepare_output(self, out, z=None): # (out: b a l p) 
         out = self.extra_norm(out) if self.extra_norm is not None else rearrange(out, "b a l p-> b l (a p)")
-        out = F.silu(z) * out if self.out_gating else out
+        out = torch.sigmoid(z) * out if self.out_gating else out
         return self.out_proj(out)
 
     def forward(self, hidden_states, return_state=False, **kwargs):
@@ -142,7 +149,7 @@ class RNNAttentionBaseExpandShared(Base):
         hidden_states = self.input_norm(hidden_states)
         z, x, B, C, Q, K = self.prepare_input(hidden_states, **kwargs)
         shortcut = x
-        C = C * self.d_head_bc ** -0.5
+        C = C * self.d_head_qk ** -0.5
         Q = Q * self.d_head_qk ** -0.5
 
         f_gate, i_gate = self.prepare_gate(hidden_states) # (b a l)
