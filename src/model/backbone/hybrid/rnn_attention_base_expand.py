@@ -6,10 +6,9 @@ from einops import rearrange, repeat
 from ....utils.registry import layer_registry, init_registry, activation_registry, norm_registry
 from ....utils import config as util_config
 from ...base import Base
-from ..util import segsum, apply_rotary_pos_emb, OffsetScale
+from ..util import segsum, apply_rotary_pos_emb
 
 
-# inner: very simple rnn with a scalar gating, outer: attention
 @layer_registry.register("rnn_attention_base_expand")
 class RNNAttentionBaseExpand(Base):
 
@@ -36,8 +35,6 @@ class RNNAttentionBaseExpand(Base):
         igate_fn="sigmoid", # exp, sigmoid, bind
         outgate_fn="silu", # silu, sigmoid
         extra_shortcut=False, # extra shortcut as in SSM
-        share_mode="no", # "no", "shared", "same"
-        same_gating=False,
         chunk_size=32,
         **kwargs,
     ):
@@ -55,9 +52,8 @@ class RNNAttentionBaseExpand(Base):
         assert self.d_model % self.num_head == 0
         assert self.d_qk % self.num_head_qk == 0
         assert self.d_bc % self.num_head_bc == 0
-        assert self.num_head_bc == self.num_head_qk, "to make things easy"
-        if share_mode != "no":
-            assert self.d_bc == self.d_qk, "to make things easy"
+        assert self.num_head_bc == self.num_head_qk and self.d_qk == self.d_bc, "to make things easy"
+
         self.d_head_qk = self.d_qk // self.num_head_qk
         self.d_head_v = self.d_v // self.num_head
         self.d_head_bc = self.d_bc // self.num_head_bc
@@ -65,7 +61,8 @@ class RNNAttentionBaseExpand(Base):
         self.d_conv = d_conv
         self.conv = conv
         self.rope = rope
-        assert self.rope is True
+        if self.rope:
+            assert self.d_head_bc == self.d_head_qk
         self.out_gating = out_gating
 
         # in_proj first, this is for outer-product
@@ -87,11 +84,6 @@ class RNNAttentionBaseExpand(Base):
         assert self.num_head_qk == self.num_head
         assert self.num_head % self.num_head_qk == 0
         assert self.num_head % self.num_head_bc == 0
-        self.share_mode = share_mode
-        self.same_gating = same_gating
-        if self.share_mode == "shared":
-            self.offset_q = OffsetScale(self.d_qk, 2)
-            self.offset_k = OffsetScale(self.d_qk, 2)
         self.input_norm = norm_registry["rmsnorm"](self.d_model, eps=1.0e-6, **factory_kwargs)
         # group norm per head
         self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v, eps=1.0e-6, **factory_kwargs) if extra_norm else None
@@ -133,26 +125,12 @@ class RNNAttentionBaseExpand(Base):
     def prepare_input(self, hidden_states, **kwargs):
         zxBCQK = self.in_proj(hidden_states)
         z, xBCQK = torch.split(zxBCQK, [self.d_v if self.out_gating else 0, self.d_v + 2 * self.d_bc + 2 * self.d_qk], dim=-1)
-        if self.share_mode == "shared":
-            x, B, C, Q, K = torch.split(xBCQK, [self.d_v, self.d_bc, self.d_bc, self.d_qk, self.d_qk], dim=-1)
-            expanded_Q = self.offset_q(Q)
-            expanded_K = self.offset_k(K)
-            B, K = expanded_K[:, 0], expanded_K[:, 1]
-            C, Q = expanded_Q[:, 0], expanded_Q[:, 1]
-            xBCQK = torch.concat([x, B, C, Q, K], dim=-1)
-        elif self.share_mode == "same":
-            x, B, C, Q, K = torch.split(xBCQK, [self.d_v, self.d_bc, self.d_bc, self.d_qk, self.d_qk], dim=-1)
-            B = K
-            C = Q
-            xBCQK = torch.concat([x, B, C, Q, K], dim=-1)
         x, B, C, Q, K = self.conv_bias_act_split(xBCQK)
-        x, Q, K = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, Q, K), (self.num_head, self.num_head_qk, self.num_head_qk))]
-        B = rearrange(B, "b l (a h) -> b a l h", a=self.num_head_bc).repeat(1, self.num_head // self.num_head_bc, 1, 1)
-        C = rearrange(C, "b l (a h) -> b a l h", a=self.num_head_bc).repeat(1, self.num_head // self.num_head_bc, 1, 1)
+        x, B, C, Q, K = [rearrange(m, "b l (a h) -> b a l h", a=head)
+                         for m, head in zip((x, B, C, Q, K), (self.num_head, self.num_head_bc, self.num_head_bc, self.num_head_qk, self.num_head_qk))]
+        Q, K = self.apply_rope(Q, K, **kwargs)
         if self.rope:
-            Q, K = self.apply_rope(Q, K, **kwargs)
-            if self.share_mode != "no":
-                C, B = self.apply_rope(C, B, **kwargs)
+            C, B = self.apply_rope(C, B, **kwargs)
         return z, x, B, C, Q, K
 
     def prepare_output(self, out, z=None): # (out: b a l p) 
@@ -168,31 +146,30 @@ class RNNAttentionBaseExpand(Base):
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
         z, x, B, C, Q, K = self.prepare_input(hidden_states, **kwargs)
-        Q = Q * self.d_head_qk ** -0.5
-        C = C * self.d_head_bc ** -0.5
         shortcut = x
+        C = C * self.d_head_bc ** -0.5
+        Q = Q * self.d_head_qk ** -0.5
 
         f_gate, i_gate = self.prepare_gate(hidden_states) # (b a l)
         x, B, C, Q, K = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C, Q, K)]
         f_gate, i_gate = [rearrange(m, "b a (c l) -> b a c l", c=num_chunk) for m in (f_gate, i_gate)]
         log_score_segsum = segsum(f_gate, i_gate)
         score_segsum_intra = torch.exp(log_score_segsum) # a dimension (b a c l)
-        if self.same_gating:
-            intra_k = torch.einsum("baclt, bacth -> baclh", score_segsum_intra[:, :self.num_head], K)
-        else:
-            intra_k = torch.einsum("baclt, bacth -> baclh", score_segsum_intra[:, self.num_head:], K)
-        mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
-        inter_chunk_score = torch.einsum("bazlh,bach->bazlc", Q, intra_k[..., -1, :]).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3) # (b a z l c)
-        inter_self_score = torch.einsum("bazlh,bazlh->bazl", Q, intra_k) # self block
-        inter_score = F.softmax(torch.cat([inter_chunk_score, inter_self_score.unsqueeze(-1)], dim=-1), dim=-1, dtype=torch.float32).to(K.dtype) # (b a z l c+1)
 
-        intra_cb = torch.einsum("baclh,bacth,baclt->baclt", C, B, score_segsum_intra[:, :self.num_head]) # (b, a, c, l, t)
+        L_score = score_segsum_intra[:, :self.num_head]
+        M_score = score_segsum_intra[:, self.num_head:]
+        intra_cb = torch.einsum("baclh,bacth,baclt->baclt", C, B, L_score)
         intra_cbx = torch.einsum("baclt,bactp -> baclp", intra_cb, x)
 
-        intra_bx = torch.einsum("bacl,baclh,baclp -> bachp", score_segsum_intra[:, :self.num_head, :, -1, :], B, x) # (b a c h p)
-        inter_out = torch.einsum("bazlh,bazlc,bachp -> bazlp", C, inter_score[..., :-1], intra_bx)
-        intra_out = intra_cbx * inter_score[..., -1].unsqueeze(-1)
-        out = intra_out + inter_out
+        intra_qk = torch.einsum("baclh,bacth,baclt->bacl", Q, K, M_score)
+
+        intra_bx_end = torch.einsum("baclh,bacl,baclp -> bachp", B, L_score[..., -1, :], x) # (b a c h p)
+        intra_k_end = torch.einsum("baclh,bacl->bach", B, M_score[..., -1, :])
+        mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
+        inter_qk = torch.einsum("baclh,bazh->baclz", Q, intra_k_end).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3)
+        attn_score = F.softmax(torch.cat([inter_qk, intra_qk.unsqueeze(-1)], dim=-1), dim=-1, dtype=torch.float32).to(K.dtype) # (b a c l z+1)
+        inter_cbx = torch.einsum("baclh,baclz,bazhp -> baclp", C, attn_score[..., :-1], intra_bx_end)
+        out = inter_cbx + attn_score[..., -1:] * intra_cbx
         out = rearrange(out, "b a c l p -> b a (c l) p")
         out = out + shortcut if self.extra_shortcut else out
         final_out = self.prepare_output(out, z) + block_shortcut

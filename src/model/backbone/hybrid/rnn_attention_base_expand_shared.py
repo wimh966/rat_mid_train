@@ -9,9 +9,8 @@ from ...base import Base
 from ..util import segsum, apply_rotary_pos_emb, OffsetScale
 
 
-# inner: very simple rnn with a scalar gating, outer: attention
-@layer_registry.register("rnn_attention_linear_shared")
-class RNNAttentionLinearShared(Base):
+@layer_registry.register("rnn_attention_base_expand_shared")
+class RNNAttentionBaseExpandShared(Base):
 
     def __init__(
         self,
@@ -34,8 +33,7 @@ class RNNAttentionLinearShared(Base):
         igate_fn="sigmoid", # exp, sigmoid, bind
         outgate_fn="silu", # silu, sigmoid
         extra_shortcut=False, # extra shortcut as in SSM
-        use_offsetscale=False, # TODO: deal with this later
-        chunk_size=32, # 
+        chunk_size=32,
         **kwargs,
     ):
         super().__init__()
@@ -49,15 +47,16 @@ class RNNAttentionLinearShared(Base):
         self.num_head_qk = num_head_qk
         assert self.d_model % self.num_head == 0
         assert self.d_qk % self.num_head_qk == 0
+
         self.d_head_qk = self.d_qk // self.num_head_qk
         self.d_head_v = self.d_v // self.num_head
 
         self.d_conv = d_conv
         self.conv = conv
         self.rope = rope
-        assert self.rope is True
         self.out_gating = out_gating
 
+        # in_proj first, this is for outer-product
         xbc_proj = self.d_v + 2 * self.d_qk
         in_proj = xbc_proj + (self.d_v if self.out_gating else 0)
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
@@ -66,20 +65,18 @@ class RNNAttentionLinearShared(Base):
             self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
         self.act_fn = activation_registry[act_fn]
         # gate proj
-        self.gate_proj = nn.Linear(self.d_model, 4 * self.num_head, bias=gate_bias, **factory_kwargs)
-        # there is the gate for both k and v
+        self.gate_proj = nn.Linear(self.d_model, 2 * self.num_head, bias=gate_bias, **factory_kwargs)
+
+        self.offset_q = OffsetScale(self.d_qk, 2)
+        self.offset_k = OffsetScale(self.d_qk, 2)
+        self.offset_g = OffsetScale(2 * self.num_head, 2)
         self.extra_shortcut = extra_shortcut
         self.act_fn = activation_registry.get(act_fn, act_fn)
         self.fgate_fn = activation_registry.get(fgate_fn, fgate_fn)
         self.igate_fn = activation_registry.get(igate_fn, igate_fn)
         self.outgate_fn = activation_registry.get(outgate_fn, outgate_fn)
-
-        self.use_offsetscale = use_offsetscale
         assert self.num_head_qk == self.num_head
-        if self.use_offsetscale:
-            self.offset_q = OffsetScale(self.d_qk, 2)
-            self.offset_k = OffsetScale(self.d_qk, 2)
-
+        assert self.num_head % self.num_head_qk == 0
         self.input_norm = norm_registry["rmsnorm"](self.d_model, eps=1.0e-6, **factory_kwargs)
         # group norm per head
         self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v, eps=1.0e-6, **factory_kwargs) if extra_norm else None
@@ -94,12 +91,12 @@ class RNNAttentionLinearShared(Base):
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)
 
-    def conv_bias_act_split(self, xBC):
+    def conv_bias_act_split(self, xQK):
         if self.conv:
-            xBC = causal_conv1d_fn(xBC.transpose(-1, -2), self.conv_weight, self.conv_bias).transpose(-1, -2)
-        xBC = self.act_fn(xBC)
-        x, B, C = torch.split(xBC, [self.d_v, self.d_qk, self.d_qk], dim=-1)
-        return x, B, C
+            xQK = causal_conv1d_fn(xQK.transpose(-1, -2), self.conv_weight, self.conv_bias).transpose(-1, -2)
+        xQK = self.act_fn(xQK)
+        x, Q, K = torch.split(xQK, [self.d_v, self.d_qk, self.d_qk], dim=-1)
+        return x, Q, K
 
     def apply_rope(self, q, k, **kwargs):
         cos, sin = kwargs.get("rotary_pos_emb", None)
@@ -108,7 +105,8 @@ class RNNAttentionLinearShared(Base):
 
     def prepare_gate(self, hidden_states):
         gates = self.gate_proj(hidden_states)
-        f_gate, i_gate = map(lambda m: rearrange(m, "b l a -> b a l"), (gates[..., :2 * self.num_head], gates[..., 2 * self.num_head:]))
+        gates = self.offset_g(gates)
+        f_gate, i_gate = map(lambda m: rearrange(m, "b e l a -> b (e a) l"), (gates[..., :self.num_head], gates[..., self.num_head:]))
         def apply_gate_fn(x, gate_fn):
             if gate_fn == torch.sigmoid:
                 return F.logsigmoid(x)
@@ -119,26 +117,18 @@ class RNNAttentionLinearShared(Base):
         return apply_gate_fn(f_gate, self.fgate_fn), apply_gate_fn(i_gate, self.igate_fn)
 
     def prepare_input(self, hidden_states, **kwargs):
-        zxBC = self.in_proj(hidden_states)
-        z, xBC = torch.split(zxBC, [self.d_v if self.out_gating else 0, self.d_v + 2 * self.d_qk], dim=-1)
-        x, B, C = self.conv_bias_act_split(xBC)
-        if self.use_offsetscale:
-            B = self.offset_k(B)
-            C = self.offset_q(C)
-            intra_B, inter_B = B[:, 0], B[:, 1]
-            intra_C, inter_C = C[:, 0], C[:, 1]
-        else:
-            intra_B, inter_B = B, B
-            intra_C, inter_C = C, C
-        x, inter_B, inter_C, intra_B, intra_C = [rearrange(m, "b l (a h) -> b a l h", a=head)
-                                                 for m, head in zip((x, inter_B, inter_C, intra_B, intra_C),
-                                                                    (self.num_head, self.num_head_qk, self.num_head_qk, self.num_head_qk, self.num_head_qk))]
+        zxQK = self.in_proj(hidden_states)
+        z, xQK = torch.split(zxQK, [self.d_v if self.out_gating else 0, self.d_v + 2 * self.d_qk], dim=-1)
+        x, Q, K = self.conv_bias_act_split(xQK)
+        # Here
+        x, Q, K = [rearrange(m, "b l (a h) -> b a l h", a=head)
+                         for m, head in zip((x, B, C, Q, K), (self.num_head, self.num_head_qk, self.num_head_qk))]
+        Q, K = self.apply_rope(Q, K, **kwargs)
         if self.rope:
-            inter_C, inter_B = self.apply_rope(inter_C, inter_B, **kwargs)
-            intra_C, intra_B = self.apply_rope(intra_C, intra_B, **kwargs)
-        return z, x, inter_B, inter_C, intra_B, intra_C
+            C, B = self.apply_rope(C, B, **kwargs)
+        return z, x, B, C, Q, K
 
-    def prepare_output(self, out, z=None):
+    def prepare_output(self, out, z=None): # (out: b a l p) 
         out = self.extra_norm(out) if self.extra_norm is not None else rearrange(out, "b a l p-> b l (a p)")
         out = F.silu(z) * out if self.out_gating else out
         return self.out_proj(out)
@@ -150,26 +140,31 @@ class RNNAttentionLinearShared(Base):
         num_chunk = seq_len // self.chunk_size
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
-        z, x, inter_B, inter_C, intra_B, intra_C  = self.prepare_input(hidden_states, **kwargs)
-        intra_C = intra_C * self.d_head_qk ** -0.5
-        inter_C = inter_C * self.d_head_qk ** -0.5
+        z, x, B, C, Q, K = self.prepare_input(hidden_states, **kwargs)
         shortcut = x
+        C = C * self.d_head_bc ** -0.5
+        Q = Q * self.d_head_qk ** -0.5
 
         f_gate, i_gate = self.prepare_gate(hidden_states) # (b a l)
-        x, intra_B, intra_C, inter_B, inter_C = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, intra_B, intra_C, inter_B, inter_C)]
+        x, B, C, Q, K = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C, Q, K)]
         f_gate, i_gate = [rearrange(m, "b a (c l) -> b a c l", c=num_chunk) for m in (f_gate, i_gate)]
         log_score_segsum = segsum(f_gate, i_gate)
         score_segsum_intra = torch.exp(log_score_segsum) # a dimension (b a c l)
-        intra_CB = torch.einsum("baclh,bacth,baclt -> baclt", intra_C, intra_B, score_segsum_intra[:, :self.num_head]) 
-        intra_out = torch.einsum('baclt,bactp -> baclp', intra_CB, x)
-        inter_B_gating = torch.einsum("baclt, bacth -> baclh", score_segsum_intra[:, self.num_head:], inter_B)
 
+        L_score = score_segsum_intra[:, :self.num_head]
+        M_score = score_segsum_intra[:, self.num_head:]
+        intra_cb = torch.einsum("baclh,bacth,baclt->baclt", C, B, L_score)
+        intra_cbx = torch.einsum("baclt,bactp -> baclp", intra_cb, x)
+
+        intra_qk = torch.einsum("baclh,bacth,baclt->bacl", Q, K, M_score)
+
+        intra_bx_end = torch.einsum("baclh,bacl,baclp -> bachp", B, L_score[..., -1, :], x) # (b a c h p)
+        intra_k_end = torch.einsum("baclh,bacl->bach", B, M_score[..., -1, :])
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
-        inter_chunk_score = torch.einsum("bazlh,bach->bazlc", inter_C, inter_B_gating[..., -1, :]).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3) # (b a z l c)
-        inter_self_score = torch.einsum("bazlh,bazlh->bazl", inter_C, inter_B_gating) # self block
-        inter_score = F.softmax(torch.cat([inter_chunk_score, inter_self_score.unsqueeze(-1)], dim=-1), dim=-1, dtype=torch.float32).to(inter_B.dtype) # (b a z l c+1)
-        inter_out = torch.einsum("bazlc,bacp -> bazlp", inter_score[..., :-1], intra_out[..., -1, :])
-        out = inter_out + intra_out * inter_score[..., -1].unsqueeze(-1)
+        inter_qk = torch.einsum("baclh,bazh->baclz", Q, intra_k_end).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3)
+        attn_score = F.softmax(torch.cat([inter_qk, intra_qk.unsqueeze(-1)], dim=-1), dim=-1, dtype=torch.float32).to(K.dtype) # (b a c l z+1)
+        inter_cbx = torch.einsum("baclh,baclz,bazhp -> baclp", C, attn_score[..., :-1], intra_bx_end)
+        out = inter_cbx + attn_score[..., -1:] * intra_cbx
         out = rearrange(out, "b a c l p -> b a (c l) p")
         out = out + shortcut if self.extra_shortcut else out
         final_out = self.prepare_output(out, z) + block_shortcut
