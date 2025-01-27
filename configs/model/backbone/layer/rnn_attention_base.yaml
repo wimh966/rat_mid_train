@@ -11,7 +11,7 @@ d_conv: 4
 conv: false
 out_gating: false
 extra_norm: true
-rope: true
+rope: false
 act_fn: silu # identity
 init: ${model.backbone.init}
 conv_init:
@@ -20,7 +20,7 @@ conv_init:
 gate_bias: false
 fgate_fn: sigmoid
 igate_fn: sigmoid
-outgate_fn: silu
+ogate_fn: sigmoid
 
 extra_shortcut: false
 use_offsetscale: false

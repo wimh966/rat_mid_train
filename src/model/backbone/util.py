@@ -45,3 +45,21 @@ class OffsetScale(nn.Module):
     def forward(self, x) -> torch.Tensor: # (b l h)
         out = torch.einsum("b l h, a h -> b l a h", x, self.gamma) + self.beta
         return rearrange(out, "b l a h -> b a l h")
+
+
+class MultiHeadExpandReduce(nn.Module):
+
+    def __init__(self, num_head=1, dim=1, expand_dim=1):
+        super().__init__()
+        self.dim = dim
+        self.expand_dim = expand_dim
+        self.gamma = nn.Parameter(torch.ones(num_head, expand_dim))
+        # self.beta = nn.Parameter(torch.zeros(num_head, expand_dim))
+        nn.init.normal_(self.gamma, std = 0.02)
+
+    def __repr__(self):
+        return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_dim}, gamma={self.gamma.shape})"
+
+    def forward(self, x) -> torch.Tensor: # (b a c l h)
+        out = torch.einsum("b a c l p, a h -> b a c l h p", x, self.gamma) # + self.beta.unsqueeze(2).unsqueeze(3).unsqueeze(-1)
+        return out

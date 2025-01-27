@@ -32,7 +32,7 @@ class mLSTM(LinearAttentionBase):
         gate_bias=False,
         fgate_fn="sigmoid", # exp, sigmoid, igate: exp, fgate: sigmoid
         igate_fn="exp", # exp, sigmoid, bind
-        outgate_fn="sigmoid", # silu, sigmoid
+        ogate_fn="sigmoid", # silu, sigmoid
         ifgate_cap=None,
         extra_shortcut=False, # extra shortcut as in SSM
         use_offsetscale=False,
@@ -63,7 +63,7 @@ class mLSTM(LinearAttentionBase):
         self.act_fn = activation_registry.get(act_fn, act_fn)
         self.fgate_fn = activation_registry.get(fgate_fn, fgate_fn)
         self.igate_fn = activation_registry.get(igate_fn, igate_fn)
-        self.outgate_fn = activation_registry.get(outgate_fn, outgate_fn)
+        self.ogate_fn = activation_registry.get(ogate_fn, ogate_fn)
         if self.fgate_fn == "sigmoid_double":
             assert self.igate_fn == "bind"
             self.gate_proj = nn.Linear(2 * self.d_model, self.num_head, bias=gate_bias, device=device, dtype=dtype)
@@ -114,7 +114,7 @@ class mLSTM(LinearAttentionBase):
 
     def prepare_output(self, out, z=None): # (out: b a l p) 
         out = self.extra_norm(out) if self.extra_norm is not None else rearrange(out, "b a l p-> b l (a p)")
-        out = self.outgate_fn(z) * out if self.out_gating else out
+        out = self.ogate_fn(z) * out if self.out_gating else out
         return self.out_proj(out)
 
     def forward(self, hidden_states, return_state=False, **kwargs):

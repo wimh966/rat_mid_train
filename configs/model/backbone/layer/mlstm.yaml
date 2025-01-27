@@ -18,10 +18,10 @@ conv_init:
   _name_: torch_uniform
 shift_tokens: false
 
-gate_bias: false
+gate_bias: true
 fgate_fn: sigmoid
 igate_fn: exp
-outgate_fn: sigmoid
+ogate_fn: sigmoid
 ifgate_cap: null
 
 extra_shortcut: false

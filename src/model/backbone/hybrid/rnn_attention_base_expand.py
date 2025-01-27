@@ -33,7 +33,7 @@ class RNNAttentionBaseExpand(Base):
         gate_bias=False,
         fgate_fn="sigmoid", # exp, sigmoid, igate: exp, fgate: sigmoid
         igate_fn="sigmoid", # exp, sigmoid, bind
-        outgate_fn="silu", # silu, sigmoid
+        ogate_fn="sigmoid", # silu, sigmoid
         extra_shortcut=False, # extra shortcut as in SSM
         chunk_size=32,
         **kwargs,
@@ -52,7 +52,7 @@ class RNNAttentionBaseExpand(Base):
         assert self.d_model % self.num_head == 0
         assert self.d_qk % self.num_head_qk == 0
         assert self.d_bc % self.num_head_bc == 0
-        assert self.num_head_bc == self.num_head_qk and self.d_qk == self.d_bc, "to make things easy"
+        assert self.num_head_bc == self.num_head_qk, "to make things easy"
 
         self.d_head_qk = self.d_qk // self.num_head_qk
         self.d_head_v = self.d_v // self.num_head
@@ -80,7 +80,7 @@ class RNNAttentionBaseExpand(Base):
         self.act_fn = activation_registry.get(act_fn, act_fn)
         self.fgate_fn = activation_registry.get(fgate_fn, fgate_fn)
         self.igate_fn = activation_registry.get(igate_fn, igate_fn)
-        self.outgate_fn = activation_registry.get(outgate_fn, outgate_fn)
+        self.ogate_fn = activation_registry.get(ogate_fn, ogate_fn)
         assert self.num_head_qk == self.num_head
         assert self.num_head % self.num_head_qk == 0
         assert self.num_head % self.num_head_bc == 0
@@ -139,7 +139,7 @@ class RNNAttentionBaseExpand(Base):
 
     def prepare_output(self, out, z=None): # (out: b a l p) 
         out = self.extra_norm(out) if self.extra_norm is not None else rearrange(out, "b a l p-> b l (a p)")
-        out = torch.sigmoid(z) * out if self.out_gating else out
+        out = self.ogate_fn(z) * out if self.out_gating else out
         return self.out_proj(out)
 
     def forward(self, hidden_states, return_state=False, **kwargs):
@@ -151,7 +151,6 @@ class RNNAttentionBaseExpand(Base):
         hidden_states = self.input_norm(hidden_states)
         z, x, B, C, Q, K = self.prepare_input(hidden_states, **kwargs)
         shortcut = x
-        C = C * self.d_head_bc ** -0.5
         Q = Q * self.d_head_qk ** -0.5
 
         f_gate, i_gate = self.prepare_gate(hidden_states) # (b a l)
@@ -168,7 +167,7 @@ class RNNAttentionBaseExpand(Base):
         intra_qk = torch.einsum("baclh,bacth,baclt->bacl", Q, K, M_score)
 
         intra_bx_end = torch.einsum("baclh,bacl,baclp -> bachp", B, L_score[..., -1, :], x) # (b a c h p)
-        intra_k_end = torch.einsum("baclh,bacl->bach", B, M_score[..., -1, :])
+        intra_k_end = torch.einsum("baclh,bacl->bach", K, M_score[..., -1, :])
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
         inter_qk = torch.einsum("baclh,bazh->baclz", Q, intra_k_end).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3)
         attn_score = F.softmax(torch.cat([inter_qk, intra_qk.unsqueeze(-1)], dim=-1), dim=-1, dtype=torch.float32).to(K.dtype) # (b a c l z+1)

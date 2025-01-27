@@ -31,7 +31,7 @@ class RNNAttentionBaseExpandSame(Base):
         gate_bias=False,
         fgate_fn="sigmoid", # exp, sigmoid, igate: exp, fgate: sigmoid
         igate_fn="sigmoid", # exp, sigmoid, bind
-        outgate_fn="sigmoid", # silu, sigmoid
+        ogate_fn="sigmoid", # silu, sigmoid
         extra_shortcut=False, # extra shortcut as in SSM
         chunk_size=32,
         **kwargs,
@@ -71,7 +71,7 @@ class RNNAttentionBaseExpandSame(Base):
         self.act_fn = activation_registry.get(act_fn, act_fn)
         self.fgate_fn = activation_registry.get(fgate_fn, fgate_fn)
         self.igate_fn = activation_registry.get(igate_fn, igate_fn)
-        self.outgate_fn = activation_registry.get(outgate_fn, outgate_fn)
+        self.ogate_fn = activation_registry.get(ogate_fn, ogate_fn)
         assert self.num_head_qk == self.num_head
         assert self.num_head % self.num_head_qk == 0
         self.input_norm = norm_registry["rmsnorm"](self.d_model, eps=1.0e-6, **factory_kwargs)
@@ -88,9 +88,9 @@ class RNNAttentionBaseExpandSame(Base):
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)
         if getattr(self.gate_proj, "bias", None) is not None and self.chunk_size != 1:
-            torch.nn.init.uniform_(self.gate_proj.bias.data[:2 * self.num_head], 1, self.chunk_size - 1)
-            self.gate_proj.bias.data[:2 * self.num_head] = torch.log(self.gate_proj.bias.data[:2 * self.num_head])
-            self.gate_proj.bias.data[2 * self.num_head:] = -self.gate_proj.bias.data[: 2 * self.num_head]
+            torch.nn.init.uniform_(self.gate_proj.bias.data[:self.num_head], 1, self.chunk_size - 1)
+            self.gate_proj.bias.data[:self.num_head] = torch.log(self.gate_proj.bias.data[:self.num_head])
+            self.gate_proj.bias.data[self.num_head:] = -self.gate_proj.bias.data[:self.num_head]
 
     def conv_bias_act_split(self, xQK):
         if self.conv:
@@ -130,7 +130,7 @@ class RNNAttentionBaseExpandSame(Base):
 
     def prepare_output(self, out, z=None): # (out: b a l p) 
         out = self.extra_norm(out) if self.extra_norm is not None else rearrange(out, "b a l p-> b l (a p)")
-        out = torch.sigmoid(z) * out if self.out_gating else out
+        out = self.ogate_fn(z) * out if self.out_gating else out
         return self.out_proj(out)
 
     def forward(self, hidden_states, return_state=False, **kwargs):
@@ -151,15 +151,14 @@ class RNNAttentionBaseExpandSame(Base):
         log_score_segsum = segsum(f_gate, i_gate)
         score_segsum_intra = torch.exp(log_score_segsum) # a dimension (b a c l)
 
-        L_score = score_segsum_intra[:, :self.num_head]
-        M_score = score_segsum_intra[:, self.num_head:]
+        M_score = L_score = score_segsum_intra
         intra_cb = torch.einsum("baclh,bacth,baclt->baclt", C, B, L_score)
         intra_cbx = torch.einsum("baclt,bactp -> baclp", intra_cb, x)
 
         intra_qk = torch.einsum("baclh,bacth,baclt->bacl", Q, K, M_score)
 
         intra_bx_end = torch.einsum("baclh,bacl,baclp -> bachp", B, L_score[..., -1, :], x) # (b a c h p)
-        intra_k_end = torch.einsum("baclh,bacl->bach", B, M_score[..., -1, :])
+        intra_k_end = torch.einsum("baclh,bacl->bach", K, M_score[..., -1, :])
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
         inter_qk = torch.einsum("baclh,bazh->baclz", Q, intra_k_end).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3)
         attn_score = F.softmax(torch.cat([inter_qk, intra_qk.unsqueeze(-1)], dim=-1), dim=-1, dtype=torch.float32).to(K.dtype) # (b a c l z+1)

@@ -1,4 +1,4 @@
-_name_: rnn_attention_base_expand
+_name_: rnn_attention_base_expand_same
 d_model: ${model.backbone.d_model}
 expand_qk: 1.0
 expand_bc: 1.0
@@ -13,16 +13,16 @@ d_conv: 4
 conv: false
 out_gating: false
 extra_norm: true
-rope: true
+rope: false
 act_fn: silu # identity
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform
 
-gate_bias: false
+gate_bias: true
 fgate_fn: sigmoid
 igate_fn: sigmoid
-outgate_fn: sigmoid
+ogate_fn: sigmoid
 
 extra_shortcut: false
 use_offsetscale: false
