@@ -37,7 +37,7 @@ class OffsetScale(nn.Module):
         self.expand_head = expand_head
         self.gamma = nn.Parameter(torch.ones(expand_head, dim))
         self.beta = nn.Parameter(torch.zeros(expand_head, dim))
-        nn.init.normal_(self.gamma, std = 0.02)
+        nn.init.normal_(self.gamma, std=0.02)
 
     def __repr__(self):
         return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_head}, gamma={self.gamma.shape}, beta={self.beta.shape})"
@@ -47,19 +47,51 @@ class OffsetScale(nn.Module):
         return rearrange(out, "b l a h -> b a l h")
 
 
-class MultiHeadExpandReduce(nn.Module):
+class MultiHeadExpand(nn.Module):
 
-    def __init__(self, num_head=1, dim=1, expand_dim=1):
+    def __init__(self, num_head=1, dim=1, expand_dim=1, shared=True):
         super().__init__()
         self.dim = dim
         self.expand_dim = expand_dim
-        self.gamma = nn.Parameter(torch.ones(num_head, expand_dim))
-        # self.beta = nn.Parameter(torch.zeros(num_head, expand_dim))
-        nn.init.normal_(self.gamma, std = 0.02)
+        self.shared = shared
+        if self.shared:
+            self.gamma = nn.Parameter(torch.ones(num_head, expand_dim))
+        else:
+            self.gamma = nn.Parameter(torch.ones(num_head, expand_dim, dim))
+        #self.beta = nn.Parameter(torch.zeros(num_head, expand_dim))
+        nn.init.normal_(self.gamma, std=0.02)
 
     def __repr__(self):
         return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_dim}, gamma={self.gamma.shape})"
 
     def forward(self, x) -> torch.Tensor: # (b a c l h)
-        out = torch.einsum("b a c l p, a h -> b a c l h p", x, self.gamma) # + self.beta.unsqueeze(2).unsqueeze(3).unsqueeze(-1)
+        if self.shared:
+            out = torch.einsum("b a c l p, a h -> b a c l h p", x, self.gamma) # + self.beta.unsqueeze(2).unsqueeze(3).unsqueeze(-1)
+        else:
+            out = torch.einsum("b a c l p, a h p -> b a c l h p", x, self.gamma)
+        return out
+
+
+class MultiHeadReduce(nn.Module):
+
+    def __init__(self, num_head=1, dim=1, expand_dim=1, shared=True):
+        super().__init__()
+        self.dim = dim
+        self.expand_dim = expand_dim
+        self.shared = shared
+        if self.shared:
+            self.gamma = nn.Parameter(torch.ones(num_head, expand_dim))
+        else:
+            self.gamma = nn.Parameter(torch.ones(num_head, expand_dim, dim))
+        # self.beta = nn.Parameter(torch.zeros(num_head, expand_dim))
+        nn.init.normal_(self.gamma, std=0.02)
+
+    def __repr__(self):
+        return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_dim}, gamma={self.gamma.shape})"
+
+    def forward(self, x) -> torch.Tensor: # (b a c l h p)
+        if self.shared:
+            out = torch.einsum("b a c l h p, a h -> b a c l p", x, self.gamma) # + self.beta.unsqueeze(2).unsqueeze(3).unsqueeze(-1)
+        else:
+            out = torch.einsum("b a c l h p, a h p -> b a c l p", x, self.gamma)
         return out

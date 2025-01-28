@@ -6,7 +6,7 @@ from einops import rearrange, repeat
 from ....utils.registry import layer_registry, init_registry, activation_registry, norm_registry
 from ....utils import config as util_config
 from ...base import Base
-from ..util import segsum, apply_rotary_pos_emb, MultiHeadExpandReduce
+from ..util import segsum, apply_rotary_pos_emb, MultiHeadExpand, MultiHeadReduce
 
 
 @layer_registry.register("rnn_attention_nolearn")
@@ -90,8 +90,8 @@ class RNNAttentionNoLearn(Base):
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
         self.conv_init = conv_init
-        self.C_para = MultiHeadExpandReduce(self.num_head, self.d_head_v, self.d_head_bc)
-        self.B_para = MultiHeadExpandReduce(self.num_head, self.d_head_v, self.d_head_bc)
+        self.C_para = MultiHeadReduce(self.num_head, self.d_head_v, self.d_head_bc)
+        self.B_para = MultiHeadExpand(self.num_head, self.d_head_v, self.d_head_bc)
         self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
@@ -163,16 +163,16 @@ class RNNAttentionNoLearn(Base):
         L_score = score_segsum_intra[:, :self.num_head]
         M_score = score_segsum_intra[:, self.num_head:]
 
-        intra_cb = torch.einsum("ah,ah,baclt->baclt", self.C_para.gamma, self.B_para.gamma, L_score)
+        intra_cb = torch.einsum("baclh,bacth,baclt->baclt", C, B, L_score)
         intra_cbx = torch.einsum("baclt,bactp -> baclp", intra_cb, x)
 
         intra_qk = torch.einsum("baclh,bacth,baclt->bacl", Q, K, M_score)
-        intra_bx_end = torch.einsum("ah,bacl,baclp -> bachp", self.B_para.gamma, L_score[..., -1, :], x) # (b a c h p)
+        intra_bx_end = torch.einsum("baclh,bacl,baclp -> bachp", B, L_score[..., -1, :], x) # (b a c h p)
         intra_k_end = torch.einsum("baclh,bacl->bach", K, M_score[..., -1, :])
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
         inter_qk = torch.einsum("baclh,bazh->baclz", Q, intra_k_end).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3)
         attn_score = F.softmax(torch.cat([inter_qk, intra_qk.unsqueeze(-1)], dim=-1), dim=-1, dtype=torch.float32).to(K.dtype) # (b a c l z+1)
-        inter_cbx = torch.einsum("ah,baclz,bazhp -> baclp", self.C_para.gamma, attn_score[..., :-1], intra_bx_end)
+        inter_cbx = torch.einsum("baclh,baclz,bazhp -> baclp", C, attn_score[..., :-1], intra_bx_end)
         out = inter_cbx + attn_score[..., -1:] * intra_cbx
         out = rearrange(out, "b a c l p -> b a (c l) p")
         out = out + shortcut if self.extra_shortcut else out
