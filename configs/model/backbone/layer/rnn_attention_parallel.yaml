@@ -10,7 +10,6 @@ k_channel: ${eval:${int:${eval:${.d_model} * ${.expand_qk}}} // ${.num_head_qk}}
 bias: false
 d_conv: 4
 conv: false
-use_pscan: true
 out_gating: false
 extra_norm: true
 rope: false
@@ -25,5 +24,6 @@ igate_fn: sigmoid
 ogate_fn: sigmoid
 
 extra_shortcut: false
-use_offsetscale: false
 chunk_size: 32
+expand_shared_g: false
+expand_shared_bc: false

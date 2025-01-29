@@ -89,7 +89,7 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         self.act_fn = activation_registry[act_fn]
         # outputs and norm
         self.input_norm = RMSNormGated(self.d_model, eps=1.0e-9, norm_before_gate=False, group_size=self.d_model, **factory_kwargs)
-        self.extra_norm = RMSNormGated(self.d_inner, eps=1.0e-9, norm_before_gate=False, group_size=self.d_inner, **factory_kwargs) if extra_norm else None
+        self.extra_norm = RMSNormGated(self.d_inner, eps=1.0e-9, norm_before_gate=True, group_size=self.d_inner, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_inner, self.d_model, bias=bias, **factory_kwargs)
         self.apply(lambda module: self._init_weights(module, init))
 
@@ -159,26 +159,6 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         x, B, C = torch.split(xBC, [self.d_inner, self.d_state, self.d_state], dim=-1)
         return x, B, C
 
-    @torch.no_grad()
-    def before_ssm_draw(self, hidden_states, x, B, C, g, self_score):
-        if os.getenv("draw") == "true":
-            draw_registry.get("input").add_data(hidden_states)
-            draw_registry.get("x").add_data(x)
-            draw_registry.get("B").add_data(B)
-            draw_registry.get("C").add_data(C)
-            draw_registry.get("Bx").add_data(torch.einsum("balh,balp->balhp", B, x))
-            draw_registry.get("g").add_data(g)
-            draw_registry.get("score").add_data(1.0 - self_score)
-            draw_registry.get("C_grad_coeff_0").add_data(torch.einsum("balh,balp -> balh", B, x)[:, 0])
-            draw_registry.get("B_grad_coeff_0").add_data(torch.einsum("balh,balp -> balh", C, x)[:, 0])
-            draw_registry.get("x_grad_coeff_0").add_data(torch.einsum("balh,balh -> bal", B, C)[:, 0])
-
-    @torch.no_grad()
-    def after_ssm_draw(self, ssm_out, norm_out):
-        if os.getenv("draw") == "true":
-            draw_registry.get("CABx").add_data(ssm_out)
-            draw_registry.get("norm").add_data(norm_out)
-
     def forward_woBC(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
         block_shortcut = hidden_states
@@ -226,7 +206,6 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
         shortcut = x
         x, B, C = [rearrange(m, "b l (a h) -> b a l h", a=head) for m, head in zip((x, B, C), (self.num_head, 1, 1))]  # head format
         score, self_score = self.get_gating_score_chunk(g, num_chunk, x, **kwargs)
-        self.before_ssm_draw(hidden_states, x, B, C, g, self_score)
         # ssm
         x, B, C = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C)]  # head format
         x = x * self_score.unsqueeze(-1)  # (b a c l h)
@@ -250,7 +229,6 @@ class TorchMambaMinimal(Base):  # attention + ln + residual connection
 
         norm_out = self.extra_norm(out, z if self.out_gating else None) if self.extra_norm is not None else out
         final_out = self.out_proj(norm_out) + block_shortcut
-        self.after_ssm_draw(out, norm_out)
         return final_out, None
 
     def step(self, hidden_states, state=None, **kwargs):

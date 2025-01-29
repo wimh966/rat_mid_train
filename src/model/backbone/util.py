@@ -95,3 +95,53 @@ class MultiHeadReduce(nn.Module):
         else:
             out = torch.einsum("b a c l h p, a h p -> b a c l p", x, self.gamma)
         return out
+
+
+class Expand(nn.Module):
+
+    def __init__(self, dim=1, expand_dim=1, bias=False, shared=True):
+        super().__init__()
+        self.dim = dim
+        self.expand_dim = expand_dim
+        self.shared = shared
+        if self.shared:
+            self.gamma = nn.Parameter(torch.ones(expand_dim))
+        else:
+            self.gamma = nn.Parameter(torch.ones(dim, expand_dim))
+        self.beta = (nn.Parameter(torch.zeros(expand_dim)) if bias else None)
+        # nn.init.normal_(self.gamma, std=0.02)
+
+    def __repr__(self):
+        return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_dim}, gamma={self.gamma.shape})"
+
+    def forward(self, x) -> torch.Tensor: # (b a c l h)
+        if self.shared:
+            out = torch.einsum("... p, h -> ... p h", x, self.gamma) + (self.beta if self.beta is not None else 0)
+        else:
+            out = torch.einsum("... p, p h -> ... p h", x, self.gamma) + (self.beta if self.beta is not None else 0)
+        return out
+
+
+class Reduce(nn.Module):
+
+    def __init__(self, dim=1, expand_dim=1, bias=False, shared=True):
+        super().__init__()
+        self.dim = dim
+        self.expand_dim = expand_dim
+        self.shared = shared
+        if self.shared:
+            self.gamma = nn.Parameter(torch.ones(expand_dim))
+        else:
+            self.gamma = nn.Parameter(torch.ones(dim, expand_dim))
+        self.beta = (nn.Parameter(torch.zeros(expand_dim)) if bias else None)
+        # nn.init.normal_(self.gamma, std=0.02)
+
+    def __repr__(self):
+        return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_dim}, gamma={self.gamma.shape})"
+
+    def forward(self, x) -> torch.Tensor: # (b a c l h)
+        if self.shared:
+            out = torch.einsum("... p h, h -> ... p", x, self.gamma) + (self.beta if self.beta is not None else 0)
+        else:
+            out = torch.einsum("... p h, p h -> ... p", x, self.gamma) + (self.beta if self.beta is not None else 0)
+        return out

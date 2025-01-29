@@ -26,7 +26,6 @@ class WrapMamba2(Mamba2, Base):  # attention + ln + residual connection
             "device": kwargs.get("device", "cuda"),
             "dtype": kwargs.get("dtype", torch.float32),
         }
-        # there is no way to pass the norm_eps in the block
         super().__init__(
             d_model=d_model,
             d_state=d_state,
