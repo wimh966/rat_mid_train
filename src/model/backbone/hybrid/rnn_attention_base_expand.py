@@ -27,7 +27,6 @@ class RNNAttentionBaseExpand(Base):
         out_gating=False,
         extra_norm=False,
         act_fn="silu", # silu, identity
-        rope=False,
         init=None,
         conv_init=None,
         gate_bias=False,
@@ -60,9 +59,6 @@ class RNNAttentionBaseExpand(Base):
 
         self.d_conv = d_conv
         self.conv = conv
-        self.rope = rope
-        if self.rope:
-            assert self.d_head_bc == self.d_head_qk
         self.out_gating = out_gating
 
         # in_proj first, this is for outer-product
@@ -133,8 +129,6 @@ class RNNAttentionBaseExpand(Base):
         x, B, C, Q, K = [rearrange(m, "b l (a h) -> b a l h", a=head)
                          for m, head in zip((x, B, C, Q, K), (self.num_head, self.num_head_bc, self.num_head_bc, self.num_head_qk, self.num_head_qk))]
         Q, K = self.apply_rope(Q, K, **kwargs)
-        if self.rope:
-            C, B = self.apply_rope(C, B, **kwargs)
         return z, x, B, C, Q, K
 
     def prepare_output(self, out, z=None): # (out: b a l p) 
@@ -152,7 +146,8 @@ class RNNAttentionBaseExpand(Base):
         z, x, B, C, Q, K = self.prepare_input(hidden_states, **kwargs)
         shortcut = x
         Q = Q * self.d_head_qk ** -0.5
-
+        B = B + 1.0
+        C = C + 1.0
         f_gate, i_gate = self.prepare_gate(hidden_states) # (b a l)
         x, B, C, Q, K = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (x, B, C, Q, K)]
         f_gate, i_gate = [rearrange(m, "b a (c l) -> b a c l", c=num_chunk) for m in (f_gate, i_gate)]
@@ -162,7 +157,7 @@ class RNNAttentionBaseExpand(Base):
         L_score = score_segsum_intra[:, :self.num_head]
         M_score = score_segsum_intra[:, self.num_head:]
         intra_cb = torch.einsum("baclh,bacth,baclt->baclt", C, B, L_score)
-        intra_cbx = torch.einsum("baclt,bactp -> baclp", intra_cb, x)
+        intra_cbx = torch.einsum("baclt,bactp->baclp", intra_cb, x)
 
         intra_qk = torch.einsum("baclh,bacth,baclt->bacl", Q, K, M_score)
 

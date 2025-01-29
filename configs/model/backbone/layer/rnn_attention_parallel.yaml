@@ -10,6 +10,7 @@ k_channel: ${eval:${int:${eval:${.d_model} * ${.expand_qk}}} // ${.num_head_qk}}
 bias: false
 d_conv: 4
 conv: false
+use_pscan: true
 out_gating: false
 extra_norm: true
 rope: false
