@@ -12,18 +12,15 @@ d_conv: 4
 conv: false
 out_gating: false
 extra_norm: true
-rope: false
 act_fn: silu # identity
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform
 
-gate_bias: true
 fgate_fn: sigmoid
 igate_fn: sigmoid
 ogate_fn: sigmoid
 
-extra_shortcut: false
 chunk_size: 32
 expand_shared_g: false
 expand_shared_bc: false
