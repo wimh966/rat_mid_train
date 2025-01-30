@@ -4,3 +4,4 @@ from .rnn_attention_base_expand_shared import RNNAttentionBaseExpandShared
 from .rnn_attention_base_expand_same import RNNAttentionBaseExpandSame
 from .rnn_attention_nolearn import RNNAttentionNoLearn
 from .rnn_attention_parallel import RNNAttentionParallel
+from .rnn_attention_parallel_learnable import RNNAttentionParallelLearnable
