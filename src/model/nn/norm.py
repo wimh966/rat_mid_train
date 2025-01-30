@@ -73,7 +73,7 @@ class MultiHeadRMSNorm(RMSNorm):
         head_dim = x.shape[-1]
         assert num_head == self.num_head and head_dim * num_head == self.weight.shape[-1], "Wrong shape of the input"
         x = self._rms_normalize(x)
-        x = rearrange(x, "b a l h -> b l (a h)") * self.weight
+        x = rearrange(x, "b a ... h -> b ... (a h)") * self.weight
         return x
 
 

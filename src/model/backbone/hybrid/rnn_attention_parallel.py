@@ -52,6 +52,7 @@ class RNNAttentionParallel(Base):
         self.num_head_qk = num_head_qk
         assert self.d_model % self.num_head == 0
         assert self.d_qk % self.num_head_qk == 0
+        assert self.num_head_qk == self.num_head
 
         self.d_head_qk = self.d_qk // self.num_head_qk
         self.d_head_v = self.d_v // self.num_head
@@ -78,8 +79,6 @@ class RNNAttentionParallel(Base):
         self.fgate_fn = activation_registry.get(fgate_fn, fgate_fn)
         self.igate_fn = activation_registry.get(igate_fn, igate_fn)
         self.ogate_fn = activation_registry.get(ogate_fn, ogate_fn)
-        assert self.num_head_qk == self.num_head
-        assert self.num_head % self.num_head_qk == 0
         self.input_norm = norm_registry["rmsnorm"](self.d_model, eps=1.0e-6, **factory_kwargs)
         # group norm per head
         self.extra_norm = norm_registry["rmsnorm"](self.d_v, eps=1.0e-6, **factory_kwargs) if extra_norm else None
@@ -106,7 +105,7 @@ class RNNAttentionParallel(Base):
     def conv_bias_act_split(self, xQK):
         if self.conv:
             xQK = causal_conv1d_fn(xQK.transpose(-1, -2), self.conv_weight, self.conv_bias).transpose(-1, -2)
-            # xQK = self.act_fn(xQK)
+        xQK = self.act_fn(xQK)
         x, Q, K = torch.split(xQK, [self.d_v, self.d_qk, self.d_qk], dim=-1)
         return x, Q, K
 
@@ -152,9 +151,9 @@ class RNNAttentionParallel(Base):
         f_gate_bx, i_gate_bx, f_gate_k, i_gate_k = self.prepare_pscan_gate(hidden_states) # (b l p)
         f_gate_bx, i_gate_bx, f_gate_k, i_gate_k = [rearrange(m, "b (c l) ... -> (b c) l ...", c=num_chunk)
                                                     for m in (f_gate_bx, i_gate_bx, f_gate_k, i_gate_k)]
-        bx = i_gate_bx * rearrange(F.silu(self.B_module(x)), "b (c l) p h -> (b c) l p h", c=num_chunk) # (b c l p h)
+        bx = i_gate_bx * rearrange(self.B_module(x), "b (c l) p h -> (b c) l p h", c=num_chunk) # (b c l p h)
         intra_bx = pscan(f_gate_bx, bx)
-        intra_k = pscan(f_gate_k.unsqueeze(-1), (i_gate_k * F.silu(K)).unsqueeze(-1))
+        intra_k = pscan(f_gate_k.unsqueeze(-1), (i_gate_k * K).unsqueeze(-1))
         intra_bx = rearrange(intra_bx, "(b c) l (a p) h-> b a c l p h", c=num_chunk, a=self.num_head)
         intra_k = rearrange(intra_k.squeeze(-1), "(b c) l (a h) -> b a c l h", c=num_chunk, a=self.num_head_qk)
         intra_qk = torch.einsum("baclh,baclh->bacl", Q, intra_k)
