@@ -108,16 +108,28 @@ class Expand(nn.Module):
             self.gamma = nn.Parameter(torch.ones(expand_dim))
         else:
             self.gamma = nn.Parameter(torch.ones(dim, expand_dim))
+        self.mask = torch.ones_like(self.gamma).cuda()
         self.beta = (nn.Parameter(torch.zeros(expand_dim)) if bias else None)
+        self.cnt = 0
 
     def __repr__(self):
         return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_dim}, gamma={self.gamma.shape})"
 
     def forward(self, x) -> torch.Tensor: # (b a c l h)
-        if self.shared:
-            out = torch.einsum("... p, h -> ... p h", x, self.gamma) + (self.beta if self.beta is not None else 0)
+        self.cnt += 1
+        if self.cnt <= 1000:
+            gamma = self.mask
+        elif self.cnt <= 2000:
+            gamma = torch.cat([self.gamma[..., :2], self.mask[..., 2:]], dim=-1)
+        elif self.cnt <= 4000:
+            gamma = torch.cat([self.gamma[..., :4], self.mask[..., 4:]], dim=-1)
         else:
-            out = torch.einsum("... p, p h -> ... p h", x, self.gamma) + (self.beta if self.beta is not None else 0)
+            gamma = self.gamma
+
+        if self.shared:
+            out = torch.einsum("... p, h -> ... p h", x, gamma) + (self.beta if self.beta is not None else 0)
+        else:
+            out = torch.einsum("... p, p h -> ... p h", x, gamma) + (self.beta if self.beta is not None else 0)
         return out
 
 
@@ -133,13 +145,24 @@ class Reduce(nn.Module):
         else:
             self.gamma = nn.Parameter(torch.ones(dim, expand_dim))
         self.beta = (nn.Parameter(torch.zeros(expand_dim)) if bias else None)
+        self.mask = torch.ones_like(self.gamma).cuda()
+        self.cnt = 0
 
     def __repr__(self):
         return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_dim}, gamma={self.gamma.shape})"
 
     def forward(self, x) -> torch.Tensor: # (b a c l h)
-        if self.shared:
-            out = torch.einsum("... p h, h -> ... p", x, self.gamma) + (self.beta if self.beta is not None else 0)
+        self.cnt += 1
+        if self.cnt <= 1000:
+            gamma = self.mask
+        elif self.cnt <= 2000:
+            gamma = torch.cat([self.gamma[..., :2], self.mask[..., 2:]], dim=-1)
+        elif self.cnt <= 4000:
+            gamma = torch.cat([self.gamma[..., :4], self.mask[..., 4:]], dim=-1)
         else:
-            out = torch.einsum("... p h, p h -> ... p", x, self.gamma) + (self.beta if self.beta is not None else 0)
+            gamma = self.gamma
+        if self.shared:
+            out = torch.einsum("... p h, h -> ... p", x, gamma) + (self.beta if self.beta is not None else 0)
+        else:
+            out = torch.einsum("... p h, p h -> ... p", x, gamma) + (self.beta if self.beta is not None else 0)
         return out

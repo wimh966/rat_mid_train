@@ -106,7 +106,7 @@ class RNNAttentionParallelFast(Base):
 
     def conv_bias_act_split(self, xQK):
         if self.conv:
-            xQK = causal_conv1d_fn(xQK.transpose(-1, -2), self.conv_weight, self.conv_bias).transpose(-1, -2)
+            xQK = causal_conv1d_fn(xQK.transpose(-1, -2), self.conv_weight, self.conv_bias).transpose(-1, -2)      
         xQK = self.act_fn(xQK)
         x, Q, K = torch.split(xQK, [self.d_v, self.d_qk, self.d_qk], dim=-1)
         return x, Q, K
