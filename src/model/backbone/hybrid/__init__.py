@@ -7,3 +7,5 @@ from .rnn_attention_parallel import RNNAttentionParallel
 from .rnn_attention_parallel_learnable import RNNAttentionParallelLearnable
 from .rnn_attention_parallel_fast import RNNAttentionParallelFast
 from .rnn_attention_parallel_lowrank import RNNAttentionParallelLowRank
+from .rnn_attention_parallel_dense import RNNAttentionParallelDense
+from .rnn_attention_parallel_faster import RNNAttentionParallelFaster
