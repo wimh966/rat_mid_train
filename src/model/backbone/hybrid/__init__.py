@@ -9,3 +9,4 @@ from .rnn_attention_parallel_fast import RNNAttentionParallelFast
 from .rnn_attention_parallel_lowrank import RNNAttentionParallelLowRank
 from .rnn_attention_parallel_dense import RNNAttentionParallelDense
 from .rnn_attention_parallel_faster import RNNAttentionParallelFaster
+from .rnn_attention_linear import RNNAttentionLinear

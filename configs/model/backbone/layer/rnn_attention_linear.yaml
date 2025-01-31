@@ -1,0 +1,19 @@
+_name_: rnn_attention_linear
+d_model: ${model.backbone.d_model}
+expand_qk: 1.0
+expand_v: 1.0
+d_head: 64
+d_head_bc: 16
+num_head: ${eval:${.d_model} // ${.d_head}}
+num_head_qk: ${.num_head}
+k_channel: ${eval:${int:${eval:${.d_model} * ${.expand_qk}}} // ${.num_head_qk}}
+bias: false
+d_conv: 4
+conv: false
+out_gating: false
+extra_norm: true
+act_fn: silu # identity
+init: ${model.backbone.init}
+conv_init:
+  _name_: torch_uniform
+chunk_size: 32
