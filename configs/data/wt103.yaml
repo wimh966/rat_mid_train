@@ -1,4 +1,4 @@
-_name_: wt103 # gpt2 tokenizer
+_name_: wt103 # llama okenizer
 seq_len: 256 # 1024
 num_bytes: 2
 vocab_size: 50304 # 32000 non-overfitting, but the sequences are not compressed well
