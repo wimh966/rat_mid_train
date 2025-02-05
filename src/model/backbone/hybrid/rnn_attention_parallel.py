@@ -9,8 +9,10 @@ from ....utils import config as util_config
 from ...base import Base
 from ..util import apply_rotary_pos_emb, Expand, Reduce
 from ...op import pscan
+# g/a gating, expanded x and g.
+# with extra gatings. forget gate and input gate
 
-# parallel scan for speed
+
 @layer_registry.register("rnn_attention_parallel")
 class RNNAttentionParallel(Base):
 
@@ -28,14 +30,8 @@ class RNNAttentionParallel(Base):
         out_gating=False,
         extra_norm=False,
         act_fn="silu", # silu, identity
-        rope=False,
         init=None,
         conv_init=None,
-        gate_bias=False,
-        fgate_fn="sigmoid", # exp, sigmoid, igate: exp, fgate: sigmoid
-        igate_fn="sigmoid", # exp, sigmoid, bind
-        ogate_fn="sigmoid", # silu, sigmoid
-        extra_shortcut=False, # extra shortcut as in SSM
         chunk_size=32,
         expand_shared_g=False,
         expand_shared_bc=False,
@@ -60,7 +56,6 @@ class RNNAttentionParallel(Base):
 
         self.d_conv = d_conv
         self.conv = conv
-        self.rope = rope
         self.out_gating = out_gating
 
         # in_proj first, this is for outer-product
@@ -72,13 +67,7 @@ class RNNAttentionParallel(Base):
             self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
         self.act_fn = activation_registry[act_fn]
         # gate proj
-        self.gate_proj = nn.Linear(self.d_model, 2 * self.d_v + 2 * self.d_qk, bias=gate_bias, **factory_kwargs)
-
-        self.extra_shortcut = extra_shortcut
-        self.act_fn = activation_registry.get(act_fn, act_fn)
-        self.fgate_fn = activation_registry.get(fgate_fn, fgate_fn)
-        self.igate_fn = activation_registry.get(igate_fn, igate_fn)
-        self.ogate_fn = activation_registry.get(ogate_fn, ogate_fn)
+        self.gate_proj = nn.Linear(self.d_model, self.d_v + self.d_qk, bias=True, **factory_kwargs)
         self.input_norm = norm_registry["rmsnorm"](self.d_model, eps=1.0e-6, **factory_kwargs)
         # group norm per head
         self.extra_norm = norm_registry["rmsnorm"](self.d_v, eps=1.0e-6, **factory_kwargs) if extra_norm else None
@@ -89,7 +78,6 @@ class RNNAttentionParallel(Base):
         self.C_module = Reduce(self.d_v, self.d_head_bc, shared=expand_shared_bc)
         self.B_module = Expand(self.d_v, self.d_head_bc, shared=expand_shared_bc)
         self.fgate_module = Expand(self.d_v, self.d_head_bc, shared=expand_shared_g)
-        self.igate_module = Expand(self.d_v, self.d_head_bc, shared=expand_shared_g)
         self.apply(lambda module: self._init_weights(module, init))
 
     def _init_weights(self, module, init_config):
@@ -98,9 +86,8 @@ class RNNAttentionParallel(Base):
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)
         if getattr(self.gate_proj, "bias", None) is not None and self.chunk_size != 1:
-            torch.nn.init.uniform_(self.gate_proj.bias.data[:self.d_v + self.d_qk], 1, self.chunk_size - 1)
-            self.gate_proj.bias.data[:self.d_v + self.d_qk] = torch.log(self.gate_proj.bias.data[:self.d_v + self.d_qk])
-            self.gate_proj.bias.data[self.d_v + self.d_qk:] = -self.gate_proj.bias.data[:self.d_v + self.d_qk]
+            torch.nn.init.uniform_(self.gate_proj.bias.data, 1, self.chunk_size - 1)
+            self.gate_proj.bias.data = torch.log(self.gate_proj.bias.data)
 
     def conv_bias_act_split(self, xQK):
         if self.conv:
@@ -116,14 +103,13 @@ class RNNAttentionParallel(Base):
 
     def prepare_pscan_gate(self, hidden_states) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         gates = self.gate_proj(hidden_states)
-        f_gate, i_gate = gates[..., :self.d_v + self.d_qk], gates[..., self.d_v + self.d_qk:]
-        f_gate_bx, i_gate_bx = self.fgate_module(f_gate[..., :self.d_v]), self.igate_module(i_gate[..., :self.d_v])
-        f_gate_k, i_gate_k = f_gate[..., self.d_v:], i_gate[..., self.d_v:]
-        return self.fgate_fn(f_gate_bx), self.igate_fn(i_gate_bx), self.fgate_fn(f_gate_k), self.igate_fn(i_gate_k)
+        fgate_bx, fgate_k = self.fgate_module(gates[..., :self.d_v]), gates[..., self.d_v:]
+        return torch.sigmoid(fgate_bx), torch.sigmoid(fgate_k)
 
     def prepare_input(self, hidden_states, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         zxQK = self.in_proj(hidden_states)
         z, xQK = torch.split(zxQK, [self.d_v if self.out_gating else 0, self.d_v + 2 * self.d_qk], dim=-1)
+        # apply conv to Q and K here
         x, Q, K = self.conv_bias_act_split(xQK)
         Q = rearrange(Q, "b l (a h) -> b a l h", a=self.num_head_qk)
         K = rearrange(K, "b l (a h) -> b a l h", a=self.num_head_qk)
@@ -131,8 +117,8 @@ class RNNAttentionParallel(Base):
         return z, x, Q, K
 
     def prepare_output(self, out, z=None): # (out: b l p) 
-        # out = self.extra_norm(out) if self.extra_norm is not None else out
-        out = self.ogate_fn(z) * out if self.out_gating else out
+        out = self.extra_norm(out) if self.extra_norm is not None else out
+        out = torch.sigmoid(z) * out if self.out_gating else out
         return self.out_proj(out)
 
     def forward(self, hidden_states, return_state=False, **kwargs):
@@ -143,29 +129,25 @@ class RNNAttentionParallel(Base):
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
         z, x, Q, K = self.prepare_input(hidden_states, **kwargs)
-        shortcut = x
-        Q = Q * self.d_head_qk ** -0.5
-        Q = rearrange(Q, "b a (c l) h -> b a c l h", c=num_chunk)
+        Q = rearrange(Q * self.d_head_qk ** -0.5, "b a (c l) h -> b a c l h", c=num_chunk)
         K = rearrange(K, "b a (c l) h -> (b c) l (a h)", c=num_chunk)
 
-        f_gate_bx, i_gate_bx, f_gate_k, i_gate_k = self.prepare_pscan_gate(hidden_states) # (b l p)
-        f_gate_bx, i_gate_bx, f_gate_k, i_gate_k = [rearrange(m, "b (c l) ... -> (b c) l ...", c=num_chunk)
-                                                    for m in (f_gate_bx, i_gate_bx, f_gate_k, i_gate_k)]
-        bx = i_gate_bx * rearrange(self.B_module(x), "b (c l) p h -> (b c) l p h", c=num_chunk) # (b c l p h)
-        intra_bx = pscan(f_gate_bx, bx)
-        intra_k = pscan(f_gate_k.unsqueeze(-1), (i_gate_k * K).unsqueeze(-1))
-        intra_bx = rearrange(intra_bx, "(b c) l (a p) h-> b a c l p h", c=num_chunk, a=self.num_head)
+        fgate_bx, fgate_k = self.prepare_pscan_gate(hidden_states) # (b l p)
+        fgate_bx, igate_bx, fgate_k, igate_k, x = [rearrange(m, "b (c l) ... -> (b c) l ...", c=num_chunk)
+                                                    for m in (fgate_bx, 1.0 - fgate_bx, fgate_k, 1.0 - fgate_k, x)]
+
+        intra_cbx = self.C_module(pscan(fgate_bx, igate_bx * self.B_module(x))) # (b c) l p h -> (b c) l p
+        intra_cbx = rearrange(intra_cbx, "(b c) l (a p) -> b a c l p", c=num_chunk, a=self.num_head)
+        intra_k = pscan(fgate_k.unsqueeze(-1), (igate_k * K).unsqueeze(-1))
         intra_k = rearrange(intra_k.squeeze(-1), "(b c) l (a h) -> b a c l h", c=num_chunk, a=self.num_head_qk)
+
         intra_qk = torch.einsum("baclh,baclh->bacl", Q, intra_k)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
         inter_qk = torch.einsum("baclh,bazh->baclz", Q, intra_k[..., -1, :]).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3)
         attn_score = F.softmax(torch.cat([inter_qk, intra_qk.unsqueeze(-1)], dim=-1), dim=-1, dtype=torch.float32).to(K.dtype) # (b a c l z+1)
-        inter_bx = torch.einsum("baclz, bazph -> baclph", attn_score[..., :-1], intra_bx[..., -1, :, :])
-        out = inter_bx + attn_score[..., -1:].unsqueeze(-1) * intra_bx # (b a c l p h)
-        out = rearrange(out, "b a c l p h -> b (c l) (a p h)")
-        out = self.extra_norm(out) if self.extra_norm is not None else out
-        out = self.C_module(rearrange(out, "b l (p h) -> b l p h", h=self.d_head_bc))
-        out = out + shortcut if self.extra_shortcut else out
+        inter_out = torch.einsum("baclz, bazp -> baclp", attn_score[..., :-1], intra_cbx[..., -1, :])
+        out = inter_out + attn_score[..., -1:] * intra_cbx # b a c l p
+        out = rearrange(out, "b a c l p -> b (c l) (a p)")
         final_out = self.prepare_output(out, z) + block_shortcut
         return final_out, None
 
@@ -184,7 +166,7 @@ class RNNAttentionParallel(Base):
             model_config._name_
             + "d"
             + f"{model_config.d_model}"
-            + "s"
+            + "a"
             + f"{model_config.num_head}"
             + "outgating"
             + f"{model_config.out_gating}"
