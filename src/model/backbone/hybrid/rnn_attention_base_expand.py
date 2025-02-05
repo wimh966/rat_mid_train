@@ -7,6 +7,7 @@ from ....utils.registry import layer_registry, init_registry, activation_registr
 from ....utils import config as util_config
 from ...base import Base
 from ..util import segsum, apply_rotary_pos_emb
+# FLOPs: CPH + PH
 
 
 @layer_registry.register("rnn_attention_base_expand")

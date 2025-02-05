@@ -9,6 +9,7 @@ from ....utils import config as util_config
 from ...base import Base
 from ..util import apply_rotary_pos_emb
 from ...op import pscan
+# matrix multiplication for expansion but the parameters are shared across heads, aggregate x and K
 
 
 # parallel scan for speed

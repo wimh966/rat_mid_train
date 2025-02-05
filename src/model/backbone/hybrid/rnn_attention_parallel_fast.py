@@ -9,6 +9,7 @@ from ....utils import config as util_config
 from ...base import Base
 from ..util import apply_rotary_pos_emb, Expand, Reduce
 from ...op import pscan
+# g/a gating, expanded g, x, and K, aggregate x and K computation
 
 
 # parallel scan for speed
