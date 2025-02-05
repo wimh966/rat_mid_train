@@ -146,7 +146,7 @@ class RNNAttentionBaseExpandShared(Base):
 
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
-        seq_len = hidden_states.shape[-1]
+        seq_len = hidden_states.shape[-2]
         assert seq_len % self.chunk_size == 0
         num_chunk = seq_len // self.chunk_size
         block_shortcut = hidden_states
