@@ -115,13 +115,14 @@ class RNNAttentionLinear(Base):
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
         block_shortcut = hidden_states
-        seq_len = hidden_states.shape[-1]
+        seq_len = hidden_states.shape[-2]
         assert seq_len % self.chunk_size == 0
         num_chunk = seq_len // self.chunk_size
         hidden_states = self.input_norm(hidden_states)
         q, k, x, b, c, z = self.prepare_input(hidden_states, **kwargs)
         f_gate, i_gate = self.prepare_gate(hidden_states) # (b a l)
         q, k, x, b, c = [rearrange(m, "b a (c l) h -> b a c l h", c=num_chunk) for m in (q, k, x, b, c)]
+        q = q * self.d_head_qk ** -0.5
         f_gate, i_gate = [rearrange(m, "b a (c l) -> b a c l", c=num_chunk) for m in (f_gate, i_gate)]
         log_score_segsum = segsum(f_gate, i_gate)
         score_segsum_intra = torch.exp(log_score_segsum) # a dimension (b a c l)
@@ -132,7 +133,7 @@ class RNNAttentionLinear(Base):
         # intra_cbk = k
         intra_qk = torch.einsum("baclp,baclp->bacl", q, intra_cbk)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
-        inter_qk = torch.einsum("baclp,bazh->baclz", q, intra_cbk[..., -1, :]).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3)
+        inter_qk = torch.einsum("baclp,bazp->baclz", q, intra_cbk[..., -1, :]).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3)
         attn_score = F.softmax(torch.cat([inter_qk, intra_qk.unsqueeze(-1)], dim=-1), dim=-1, dtype=torch.float32).to(k.dtype)  # (b a c l z+1)
         inter_out = torch.einsum("baclz, bazp -> baclp", attn_score[..., :-1], intra_cbx[..., -1, :])
         out = inter_out + attn_score[..., -1:] * intra_cbx # b a c l p
