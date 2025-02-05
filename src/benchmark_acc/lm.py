@@ -42,7 +42,6 @@ def main(config):
             print(lr, wd)
             config.optim.optimizer.lr = lr
             config.optim.optimizer.weight_decay = wd
-            print(config)
             gpu_id = int(os.getenv("RANK", -1))
             trainer = LMTrainer(config)
             trainer.train()
