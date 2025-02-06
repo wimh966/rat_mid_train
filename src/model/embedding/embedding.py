@@ -61,12 +61,7 @@ class LMEmbedding(Base):
         self.seq_len = seq_len
         self.embd_drop = embd_drop
         self.pos_emb = pos_emb
-        self.wte = nn.Embedding(
-            vocab_size,
-            d_model,
-            device=kwargs.get("device", "cuda"),
-            dtype=kwargs.get("dtype", torch.float32),
-        )
+        self.wte = nn.Embedding(vocab_size, d_model, device=kwargs.get("device", "cuda"), dtype=kwargs.get("dtype", torch.float32))
         # adjust the key rotary positional embedding
         if pos_emb._name_ == "absolute":
             self.wpe = nn.Embedding(seq_len, self.d_model)
@@ -91,13 +86,7 @@ class LMEmbedding(Base):
 
         inputs_embeds = self.wte(input_ids)
         if self.pos_emb._name_ == "absolute":
-            position_ids = (
-                torch.arange(
-                    seq_start, seq_end, dtype=torch.long, device=input_ids.device
-                )
-                .unsqueeze(0)
-                .view(-1, seq)
-            )
+            position_ids = (torch.arange(seq_start, seq_end, dtype=torch.long, device=input_ids.device).unsqueeze(0).view(-1, seq))
             position_embeds = self.wpe(position_ids)
             hidden_states = inputs_embeds + position_embeds
         elif self.pos_emb._name_ in ["empty", "rope"]:
@@ -106,8 +95,7 @@ class LMEmbedding(Base):
             raise NotImplementedError
         hidden_states = self.drop(hidden_states)
         if self.pos_emb._name_ == "rope":  # designed for attention
-            rotary_seq_len = hidden_states.shape[-2]
-            rotary_pos_emb = self.wpe(rotary_seq_len, hidden_states.device, hidden_states.dtype)
+            rotary_pos_emb = self.wpe(seq_end, hidden_states.device, hidden_states.dtype)
             cos = rotary_pos_emb[0][..., seq_start: seq_end, :]
             sin = rotary_pos_emb[1][..., seq_start: seq_end, :]
             return hidden_states, {"rotary_pos_emb": (cos, sin)}
@@ -120,13 +108,7 @@ class LMEmbedding(Base):
         assert seq == 1
         inputs_embeds = self.wte(input_ids)
         if self.pos_emb._name_ == "absolute":
-            position_ids = (
-                torch.arange(
-                    seq_start, seq_end, dtype=torch.long, device=input_ids.device
-                )
-                .unsqueeze(0)
-                .view(-1, seq)
-            )
+            position_ids = (torch.arange(seq_start, seq_end, dtype=torch.long, device=input_ids.device).unsqueeze(0).view(-1, seq))
             position_embeds = self.wpe(position_ids)
             hidden_states = inputs_embeds + position_embeds
         elif self.pos_emb._name_ in ["empty", "rope"]:
@@ -135,13 +117,11 @@ class LMEmbedding(Base):
             raise NotImplementedError
         hidden_states = self.drop(hidden_states)
         if self.pos_emb._name_ == "rope":  # designed for attention
-            rotary_seq_len = self.seq_len
-            rotary_pos_emb = self.wpe(rotary_seq_len)
-            rotary_pos_emb = (rotary_pos_emb,) * 2
-            q_pos_emb, k_pos_emb = rotary_pos_emb
-            q_pos_emb = q_pos_emb[:, :, seq_start:seq_end, ...]
-            k_pos_emb = k_pos_emb[:, :, seq_start:seq_end, ...]
-            return hidden_states, {"rotary_pos_emb": (q_pos_emb, k_pos_emb)}
+            rotary_pos_emb = self.wpe(seq_end, hidden_states.device, hidden_states.dtype)
+            cos = rotary_pos_emb[0][..., seq_start: seq_end, :]
+            sin = rotary_pos_emb[1][..., seq_start: seq_end, :]
+            return hidden_states, {"rotary_pos_emb": (cos, sin)}
+
         else:
             return hidden_states, {}
 
@@ -157,15 +137,11 @@ class LMEmbedding(Base):
         return 0
 
     @property
-    def nparams(
-        self,
-    ):
+    def nparams(self):
         return self.d_input * self.d_output
 
     @property
-    def vocab_embedding(
-        self,
-    ):
+    def vocab_embedding(self):
         return self.wte
 
     @staticmethod

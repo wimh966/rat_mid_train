@@ -39,13 +39,9 @@ class LMHead(Base):
         return 2 * bs * seq_len * self.d_input * self.d_output
 
     @property
-    def nparams(
-        self,
-    ):
+    def nparams(self,):
         return self.d_input * self.d_output
 
     @property
-    def vocab_head(
-        self,
-    ):
+    def vocab_head(self):
         return self.lm_head

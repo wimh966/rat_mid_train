@@ -43,7 +43,6 @@ metric_registry = Registry()
 # nn registry
 activation_registry = Registry()
 norm_registry = Registry()
-residual_registry = Registry()
 
 # data registry
 data_registry = Registry()
@@ -51,9 +50,6 @@ data_registry = Registry()
 # optimizer and lr_scheduler
 optimizer_registry = Registry()
 lr_scheduler_registry = Registry()
-
-# register instances
-draw_registry = Registry()
 
 
 def get_all_registries():
@@ -66,7 +62,6 @@ def get_all_registries():
         metric_registry,
         activation_registry,
         norm_registry,
-        residual_registry,
         data_registry,
         optimizer_registry,
         lr_scheduler_registry

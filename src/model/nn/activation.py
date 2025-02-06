@@ -2,7 +2,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from ..base import Identity
-from ..op import bias_gelu_impl, bias_swiglu_impl
 from ...utils.registry import activation_registry as registry
 
 
@@ -28,5 +27,3 @@ registry.register("softmax", F.softmax)
 registry.register("gelu", torch.nn.GELU())
 registry.register("swiglu", SwiGLU())
 registry.register("identity", Identity())
-registry.register("bias_gelu", bias_gelu_impl)
-registry.register("bias_swiglu", bias_swiglu_impl)

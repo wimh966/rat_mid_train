@@ -1,7 +1,3 @@
-"""A fast version of transformer with flash attention and transformer engine"""
-
-"""Backbone should have d_input and d_output (to be defined)"""
-"""I didn't put all the componenets of the model on cuda and in right type. But finally, after constructing the whole model, we will make them in the right dtype and device"""
 import torch.nn as nn
 import torch
 import torch.nn.functional as F
@@ -10,9 +6,8 @@ from ...utils.registry import norm_registry, backbone_registry, layer_registry
 from ...utils import config as util_config
 from ..base import Base
 
+
 # we save states as (num_layers, (state_1, state_2, state_3, ... num_of_states), B, T, D)
-
-
 class SequenceBlock(nn.Module):
 
     def __init__(
@@ -23,9 +18,7 @@ class SequenceBlock(nn.Module):
     ):
         super().__init__()
         self.seq_layer = util_config.instantiate(layer_registry, seq_cell, **kwargs)
-        self.hidden_layer = util_config.instantiate(
-            layer_registry, hidden_cell, **kwargs
-        )
+        self.hidden_layer = util_config.instantiate(layer_registry, hidden_cell, **kwargs)
 
     def forward(
         self,
@@ -52,11 +45,8 @@ class SequenceBackbone(Base):
         d_model,
         seq_cell: dict = None,
         hidden_cell: dict = None,
-        bias=True,
-        residual: str = "residual",
         ln: str = "layernorm",
         init: dict = None,
-        dropout=0.0,
         **kwargs,
     ):
         super().__init__()
@@ -108,13 +98,9 @@ class SequenceBackbone(Base):
             + "l"
             + f"{model_config.num_layers}"
             + "-"
-            + layer_registry.get(model_config.seq_cell._name_).get_ckpt_name(
-                model_config.seq_cell
-            )
+            + layer_registry.get(model_config.seq_cell._name_).get_ckpt_name(model_config.seq_cell)
             + "-"
-            + layer_registry.get(model_config.hidden_cell._name_).get_ckpt_name(
-                model_config.hidden_cell
-            )
+            + layer_registry.get(model_config.hidden_cell._name_).get_ckpt_name(model_config.hidden_cell)
         )
 
     def nflops(self, bs, seq_len):
@@ -124,9 +110,5 @@ class SequenceBackbone(Base):
         ) * self.num_layers
 
     @property
-    def nparams(
-        self,
-    ):
-        return (
-            self.layers[0].seq_layer.nparams + self.layers[0].hidden_layer.nparams
-        ) * self.num_layers
+    def nparams(self):
+        return (self.layers[0].seq_layer.nparams + self.layers[0].hidden_layer.nparams) * self.num_layers
