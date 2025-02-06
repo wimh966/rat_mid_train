@@ -3,7 +3,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from torchmetrics.classification import MulticlassAccuracy
-from torchmetrics import Perplexity
+from torchmetrics.text import Perplexity
 from ..utils.registry import metric_registry
 
 

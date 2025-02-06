@@ -20,12 +20,6 @@ from ..model.base import Base
 @task_registry.register("base")
 class BaseTask(nn.Module):
     """Abstract class for all task.
-
-    This class takes care of:
-    - loss function
-    - arbitrary metrics
-    - (optional) encoder module that interfaces with dataset (inputs) and model
-    - (optional) decoder module that interfaces with dataset (targets) and model
     """
 
     embedding: Base
@@ -41,7 +35,7 @@ class BaseTask(nn.Module):
     ):
         super().__init__()
         self.model_config = model_config
-        self.loss = util_config.instantiate(metric_registry, loss)  # just a function here without any invokation
+        self.loss = util_config.instantiate(metric_registry, loss)
         self.metric = util_config.instantiate(metric_registry, metric)
         self.embedding = util_config.instantiate(embedding_registry, self.model_config.embedding, **kwargs)
         self.backbone = util_config.instantiate(backbone_registry, self.model_config.backbone, **kwargs)
@@ -103,7 +97,7 @@ class LMTask(BaseTask):
         return self.embedding.nflops(bs, seq_len) + self.backbone.nflops(bs, seq_len) + self.head.nflops(bs, seq_len)
 
     def step(self, input_ids: torch.LongTensor = None, states: torch.Tensor = None, seq_start=0):
-        embedding_out, *kwargs = self.embedding.step(input_ids, seq_start)
+        embedding_out, kwargs = self.embedding.step(input_ids, seq_start)
         backbone_out, states = self.backbone.step(embedding_out, states=states, **kwargs)
         final_out = self.head.step(backbone_out)
         return final_out, states

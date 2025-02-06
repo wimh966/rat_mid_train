@@ -6,9 +6,9 @@ import torch
 from collections import defaultdict
 from typing import Union
 import torch.distributed as dist
+from torchmetrics.text import Perplexity
 from . import trainer
 from ..data.lm_dataloader import LMOrderedDataloader, LMRandomDataloader
-from ..data.synthetics import ICLDataloader
 from ..utils import config as util_config
 from ..utils.registry import (
     data_registry,
@@ -21,8 +21,6 @@ from ..task.task import LMTask
 
 class LMTrainer(trainer.Trainer):
     task: LMTask
-    train_loader: Union[LMOrderedDataloader, LMRandomDataloader, ICLDataloader]
-    val_loader: LMOrderedDataloader
 
     def __init__(self, config):
         super().__init__(config)
@@ -31,7 +29,7 @@ class LMTrainer(trainer.Trainer):
     def forward(self, input_ids, labels):
         with torch.cuda.amp.autocast(enabled=True, dtype=torch.bfloat16):
             preds, *args = self.task_wrapper(input_ids=input_ids, seq_start=0, return_state=False)
-            loss = self.task.get_loss(preds, labels)
+        loss = self.task.get_loss(preds, labels)
         return loss, preds
 
     @torch.no_grad()
@@ -44,11 +42,13 @@ class LMTrainer(trainer.Trainer):
             inputs = inputs.to("cuda", non_blocking=True)
             labels = labels.to("cuda", non_blocking=True)
             loss, preds = self.forward(inputs, labels)
-            ddp_loss += loss * inputs.shape[0]
-            ddp_samples += inputs.shape[0]
+            cnt = (labels != self.config.task.ignore_index).sum().item()
+            ddp_loss += loss * cnt
+            ddp_samples += cnt
             self.task.metric(preds, labels)
 
         dist.all_reduce(ddp_loss, op=dist.ReduceOp.SUM)
+        dist.all_reduce(ddp_samples, op=dist.ReduceOp.SUM)
         val_loss = (ddp_loss / ddp_samples).item()
         val_metric = self.task.metric.compute()
         return val_loss, val_metric.item()
