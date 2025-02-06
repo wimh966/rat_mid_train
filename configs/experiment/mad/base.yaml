@@ -12,7 +12,7 @@ defaults:
   - _self_
 
 trainer:
-  global_batch_size: 128
+  global_batch_size: ${data.global_batch_size}
   gradient_clipping: false
   max_epoch: 200
   load_checkpoint: false

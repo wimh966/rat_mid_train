@@ -2,6 +2,7 @@ _name_: mad
 seq_len: 512
 vocab_size: 80
 batch_size: 128
+global_batch_size: 128
 main_path: /claire-rcp-scratch/shared/xwei/dataset/mad_new/t-NR_vs-80_sl-512_ntr-12800_nte-1280_km-1_vm-1_mq-1_fn-0#4_nvs-16_ntc-0_s-12345
 train:
   _name_: mad

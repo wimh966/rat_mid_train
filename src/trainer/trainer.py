@@ -128,8 +128,7 @@ class Trainer:
             os.makedirs(self.save_dir)
 
     def build_dataloader(self):
-        self.train_loader = util_config.instantiate(registry=data_registry, config=self.config.data.train,
-                                                    gradient_accumulation_steps=self.gradient_accumulation_steps)
+        self.train_loader = util_config.instantiate(registry=data_registry, config=self.config.data.train)
         self.val_loader = util_config.instantiate(registry=data_registry, config=self.config.data.val)
 
     def build_task(

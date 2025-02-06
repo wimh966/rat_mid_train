@@ -1,9 +1,0 @@
-_name_: icl_synthetics
-num_examples: 65536
-num_test_examples: 3200
-vocab_size: 16
-input_seq_len: 40
-copy_method: assoc_recall
-seq_len: ${eval:${.input_seq_len} + 2}
-batch_size: 32
-data_dir: /claire-rcp-scratch/shared/xwei/dataset/synthetics/

@@ -3,6 +3,7 @@ seq_len: 1024 # 1024
 num_bytes: 2
 vocab_size: 32000
 batch_size: 32
+global_batch_size: 128
 train:
   _name_: lm_ordered
   tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/refinedweb/llama-train.bin"
