@@ -4,7 +4,6 @@ from ....utils.registry import (
     layer_registry,
     activation_registry,
     norm_registry,
-    residual_registry,
 )
 from ...base import Base
 
@@ -19,8 +18,7 @@ class FFN(Base):  # two layers + ln + residual connection
         bias=True,
         act_fn="gelu",
         ln="identity",
-        residual="identity",
-        hidden_drop=0.0,
+        dropout=0.0,
         init: dict = None,
         **kwargs,
     ):
@@ -37,8 +35,7 @@ class FFN(Base):  # two layers + ln + residual connection
         self.fc1 = nn.Linear(self.d_model, self.d_ffn, bias=bias, **factory_kwargs)
         self.fc2 = nn.Linear(d_ffn, self.d_model, bias=bias, **factory_kwargs)
         self.ln = norm_registry[ln](self.d_model)  # only support pre-normalization here
-        assert residual in ["identity", "residual"]  # either identity or residual
-        self.dropout = nn.Dropout(p=hidden_drop)
+        self.dropout = nn.Dropout(p=dropout)
         self.apply(lambda module: self._init_weights(module=module, init_config=init))
 
     def forward(self, input):

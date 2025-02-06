@@ -10,11 +10,11 @@ from ...base import Base
 from ..util import apply_rotary_pos_emb
 from ...op import pscan
 # matrix multiplication for expansion but the parameters are shared across heads, aggregate x and K
-
+# TODO: pscan:mm check
 
 # parallel scan for speed
-@layer_registry.register("rnn_attention_parallel_faster")
-class RNNAttentionParallelFaster(Base):
+@layer_registry.register("hybrid_pscan_k_mm")
+class HybridPscanKMM(Base):
 
     def __init__(
         self,

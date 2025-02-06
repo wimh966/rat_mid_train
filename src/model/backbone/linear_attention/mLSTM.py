@@ -6,9 +6,9 @@ from einops import rearrange, repeat
 from .linear_attention_base import LinearAttentionBase
 from ....utils.registry import layer_registry, activation_registry
 from ..util import apply_rotary_pos_emb, segsum, OffsetScale
+# TODO: support special gate bias
 
 
-# exp gating & numeric stablization, special bias for gating, norm out, forget and input gate
 @layer_registry.register("mlstm")
 class mLSTM(LinearAttentionBase):
 
