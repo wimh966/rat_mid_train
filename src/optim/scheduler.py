@@ -4,16 +4,6 @@ from torch.optim.lr_scheduler import MultiStepLR, CosineAnnealingLR
 from ..utils.registry import lr_scheduler_registry as registry
 
 
-@registry.register("multistep")
-class _MultiStepLR(MultiStepLR):
-
-    def __init__(self, optimizer, **kwargs):
-        kwargs["milestones"] = [
-            int(e * kwargs.pop("T_max")) for e in kwargs["milestones"]
-        ]
-        super(_MultiStepLR, self).__init__(optimizer, **kwargs)
-
-
 @registry.register("cosine")
 class _CosineAnnealingLR(CosineAnnealingLR):
 
