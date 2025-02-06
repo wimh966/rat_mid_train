@@ -34,7 +34,7 @@ class MadDataset(torch.utils.data.Dataset):
 
 @data_registry.register("mad")
 def mad_dataloader(tokenized_file_path="", batch_size=128, seed=None, **kwargs):
-
+    # only support single gpu for mad dataset
     dataset = MadDataset(tokenized_file_path)
     dataloader = DataLoader(
         dataset=dataset,
