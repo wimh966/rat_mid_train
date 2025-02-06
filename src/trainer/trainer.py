@@ -64,8 +64,8 @@ class Trainer:
         # dataloader, epoch, step
         self.config = EasyDict(OmegaConf.to_container(config, resolve=True, throw_on_missing=True))
         self.step = -1
-        self.max_epoch = getattr(self.config.trainer, "max_epoch", 1)
-        self.global_batch_size = getattr(self.config.trainer, "global_batch_size", self.ngpus * self.config.data.batch_size)
+        self.max_epoch = self.config.trainer.max_epoch
+        self.global_batch_size = self.config.trainer.global_batch_size
         assert (self.global_batch_size % (self.ngpus * self.config.data.batch_size) == 0)
         self.gradient_accumulation_steps = self.global_batch_size // (self.ngpus * self.config.data.batch_size)
         self.build_dataloader()
@@ -124,7 +124,7 @@ class Trainer:
         long_name = task_registry.get(self.config.task._name_).get_ckpt_name(self.config.task, self.config.model)  # task+embedding+backbone+head
         self.save_dir = os.path.join(self.config.trainer.save_dir, long_name, str(self.config.optim.optimizer.lr).replace(".", "x"))
         print("plan to save or load checkpoint in {} for each {} step".format(self.save_dir, self.save_interval))
-        if not os.path.exists(self.save_dir):
+        if not os.path.exists(self.save_dir) and self.is_save_checkpoint:
             os.makedirs(self.save_dir)
 
     def build_dataloader(self):
@@ -173,7 +173,7 @@ class Trainer:
             raise NotImplementedError
 
     def save_checkpoint(self, **resume_kwargs):
-        # save checkpoint by epoch
+        # save checkpoint by step
         if not self.is_save_checkpoint or self.gpu_id not in [-1, 0]:
             return
         if (self.step + 1) % self.save_interval == 0 or self.step + 1 == self.max_step:
@@ -228,11 +228,11 @@ class Trainer:
                     next(trainloader_iter)
                 except StopIteration:
                     trainloader_iter = iter(self.train_loader)
+                    next(trainloader_iter)
 
         for i in train_iterator:
             torch.cuda.synchronize()
             t0 = time.time()  # TODO: Put the timing in callbacks
-            train_loss = 0.0
             for micro_step in range(self.gradient_accumulation_steps):
                 try:
                     inputs, labels, *extra_args = next(trainloader_iter)
@@ -243,7 +243,6 @@ class Trainer:
                 labels = labels.to("cuda", non_blocking=True)
                 loss, _ = self.forward(inputs, labels)
                 loss = loss / self.gradient_accumulation_steps
-                train_loss += loss.item()
                 loss.backward()
             # finish the step
             if self.gradient_clipping is not False:
@@ -259,7 +258,7 @@ class Trainer:
                 val_loss, val_metric = self.validate()
                 self.task_wrapper.train()
                 self.logging_metrics.update({
-                    "train_loss": round(train_loss, 4),
+                    "train_loss": round(loss.item(), 4),
                     "val_loss": round(val_loss, 4),
                     f"val_{self.config.task.metric._name_}": val_metric,
                     "step": self.step,
