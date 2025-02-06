@@ -6,7 +6,7 @@ d_head: 64
 num_head: ${eval:${.d_model} // ${.d_head}}
 num_head_qk: ${.num_head}
 k_channel: ${eval:${int:${eval:${.d_model} * ${.expand_qk}}} // ${.num_head_qk}}
-bias: false
+bias: ${model.backbone.bias}
 d_conv: 4
 conv: false
 out_gating: false

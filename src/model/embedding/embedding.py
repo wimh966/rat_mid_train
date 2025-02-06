@@ -50,7 +50,7 @@ class LMEmbedding(Base):
         vocab_size,
         d_model,
         seq_len,
-        embd_drop=0.0,
+        dropout=0.0,
         pos_emb: dict = None,
         init: dict = None,
         **kwargs,
@@ -59,7 +59,6 @@ class LMEmbedding(Base):
         self.vocab_size = vocab_size
         self.d_model = d_model
         self.seq_len = seq_len
-        self.embd_drop = embd_drop
         self.pos_emb = pos_emb
         self.wte = nn.Embedding(vocab_size, d_model, device=kwargs.get("device", "cuda"), dtype=kwargs.get("dtype", torch.float32))
         # adjust the key rotary positional embedding
@@ -77,7 +76,7 @@ class LMEmbedding(Base):
         else:
             raise NotImplementedError
 
-        self.drop = nn.Dropout(embd_drop)
+        self.drop = nn.Dropout(dropout)
         self.apply(lambda module: self._init_weights(module=module, init_config=init))
 
     def forward(self, input_ids, seq_start=0):  # the position of seq_start

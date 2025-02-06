@@ -17,7 +17,6 @@ hydra:
   run:
     dir: ${base_dir}/hydra/${now:%Y-%m-%d}/${now:%H-%M-%S}
 
-# predefined something about optimization
 trainer:
   max_epoch: 1
   device: cuda
@@ -32,5 +31,3 @@ trainer:
   global_batch_size: null
   gradient_clipping: false
   check_gradient_norm: false
-
-draw: null

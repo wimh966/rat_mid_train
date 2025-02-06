@@ -1,8 +1,0 @@
-_name_: torchrnn
-cell_type: rnn
-d_model: ${model.backbone.d_model}
-bias: ${model.backbone.bias}
-rnn_drop: ${model.backbone.dropout}
-ln: ${model.backbone.ln}
-residual: ${model.backbone.residual}
-init: ${model.backbone.init}

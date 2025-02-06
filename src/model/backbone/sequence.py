@@ -46,6 +46,8 @@ class SequenceBackbone(Base):
         seq_cell: dict = None,
         hidden_cell: dict = None,
         ln: str = "layernorm",
+        bias: bool = False,
+        dropout = 0.0,
         init: dict = None,
         **kwargs,
     ):

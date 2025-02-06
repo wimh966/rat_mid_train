@@ -2,7 +2,7 @@ _name_: lm
 vocab_size: ${data.vocab_size}
 seq_len: ${data.seq_len}
 d_model: ${model.backbone.d_model}
-embd_drop: ${model.backbone.dropout}
+dropout: ${model.backbone.dropout}
 init: ${model.backbone.init}
 pos_emb:
   _name_: rope

@@ -1,9 +1,0 @@
-_name_: mamba2
-d_model: ${model.backbone.d_model}
-d_state: 128
-d_conv: 4
-expand: 2
-chunk_size: 256
-bias: false
-conv_bias: false
-init: ${model.backbone.init}
