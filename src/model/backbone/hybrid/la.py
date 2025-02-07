@@ -99,7 +99,7 @@ class HybridLinear(Base):
         x, b, c = self.conv_bias_act_split(xbc)
         q, k, x, b, c = [rearrange(m, "b l (a p) -> b a l p", a=head) 
                          for m, head in zip((q, k, x, b, c), (self.num_head, self.num_head, self.num_head, 1, 1))]
-        q, k = self.apply_rope(q, k, **kwargs)
+        q, k = self.apply_rope(self.act_fn(q), self.act_fn(k), **kwargs)
         return q, k, x, b, c, z
 
     def prepare_output(self, out, z=None): # (out: b l p) 

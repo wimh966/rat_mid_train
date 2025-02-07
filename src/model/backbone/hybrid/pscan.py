@@ -136,8 +136,8 @@ class HybridPscan(Base):
 
         intra_cbx = self.C_module(pscan(fgate_bx, igate_bx * self.B_module(x))) # (b c) l p h -> (b c) l p
         intra_cbx = rearrange(intra_cbx, "(b c) l (a p) -> b a c l p", c=num_chunk, a=self.num_head)
-        intra_k = pscan(fgate_k.unsqueeze(-1), (igate_k * K).unsqueeze(-1))
-        intra_k = rearrange(intra_k.squeeze(-1), "(b c) l (a h) -> b a c l h", c=num_chunk, a=self.num_head_qk)
+        intra_k = pscan(fgate_k.unsqueeze(-1), (igate_k * K).unsqueeze(-1)).squeeze(-1)
+        intra_k = rearrange(intra_k, "(b c) l (a h) -> b a c l h", c=num_chunk, a=self.num_head_qk)
 
         intra_qk = torch.einsum("baclh,baclh->bacl", Q, intra_k)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
