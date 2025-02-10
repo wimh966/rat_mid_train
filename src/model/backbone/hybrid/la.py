@@ -65,7 +65,7 @@ class HybridLinear(Base):
             self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
 
         self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
-        self.extra_norm = norm_registry["rmsnorm"](self.d_v, **factory_kwargs) if extra_norm else None
+        self.extra_norm = norm_registry["rmsnorm"](self.d_head_v, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
 
@@ -99,11 +99,11 @@ class HybridLinear(Base):
         x, b, c = self.conv_bias_act_split(xbc)
         q, k, x, b, c = [rearrange(m, "b l (a p) -> b a l p", a=head) 
                          for m, head in zip((q, k, x, b, c), (self.num_head, self.num_head, self.num_head, 1, 1))]
-        q, k = self.apply_rope(self.act_fn(q), self.act_fn(k), **kwargs)
+        q, k = self.apply_rope(q, k, **kwargs)
         return q, k, x, b, c, z
 
     def prepare_output(self, out, z=None): # (out: b l p) 
-        out = self.extra_norm(out) if self.extra_norm is not None else out
+        # out = self.extra_norm(out) if self.extra_norm is not None else out
         out = torch.sigmoid(z) * out if self.out_gating else out
         return self.out_proj(out)
 
@@ -125,8 +125,11 @@ class HybridLinear(Base):
         q = q * self.d_head_qk ** -0.5
         log_score_segsum = segsum(f_gate, i_gate)
         score_segsum_intra = torch.exp(log_score_segsum) # a dimension (b a c l)
+
         intra_cb = torch.einsum("baclh,bacth,baclt -> baclt", c, b, score_segsum_intra[:, :self.num_head]) 
         intra_cbx = torch.einsum('baclt,bactp -> baclp', intra_cb, x)
+        intra_cbx = self.extra_norm(intra_cbx) if self.extra_norm is not None else intra_cbx
+
         intra_cbk = torch.einsum("baclt, bacth -> baclh", score_segsum_intra[:, self.num_head:], k)
         intra_qk = torch.einsum("baclp,baclp->bacl", q, intra_cbk)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
