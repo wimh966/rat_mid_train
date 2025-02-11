@@ -9,7 +9,6 @@ from ....utils import config as util_config
 from ...base import Base
 from ..util import apply_rotary_pos_emb, Expand, Reduce
 from ...op import pscan
-# pscan gating, forget gate (GRU style), expand and reduce to increase the inner dimension
 
 
 @layer_registry.register("hybrid_pscan")
@@ -68,7 +67,7 @@ class HybridPscan(Base):
         self.gate_proj = nn.Linear(self.d_model, self.d_v + self.d_qk, bias=True, **factory_kwargs)
         self.input_norm = norm_registry["rmsnorm"](self.d_model, eps=1.0e-6, **factory_kwargs)
         # group norm per head
-        self.extra_norm = norm_registry["rmsnorm"](self.d_v, eps=1.0e-6, **factory_kwargs) if extra_norm else None
+        self.extra_norm = norm_registry["rmsnorm"](self.d_head_v, eps=1.0e-6, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
         self.conv_init = conv_init
@@ -115,7 +114,7 @@ class HybridPscan(Base):
         return z, x, Q, K
 
     def prepare_output(self, out, z=None): # (out: b l p) 
-        out = self.extra_norm(out) if self.extra_norm is not None else out
+        # out = self.extra_norm(out) if self.extra_norm is not None else out
         out = torch.sigmoid(z) * out if self.out_gating else out
         return self.out_proj(out)
 
@@ -136,6 +135,8 @@ class HybridPscan(Base):
 
         intra_cbx = self.C_module(pscan(fgate_bx, igate_bx * self.B_module(x))) # (b c) l p h -> (b c) l p
         intra_cbx = rearrange(intra_cbx, "(b c) l (a p) -> b a c l p", c=num_chunk, a=self.num_head)
+        intra_cbx = self.extra_norm(intra_cbx) if self.extra_norm is not None else intra_cbx
+
         intra_k = pscan(fgate_k.unsqueeze(-1), (igate_k * K).unsqueeze(-1)).squeeze(-1)
         intra_k = rearrange(intra_k, "(b c) l (a h) -> b a c l h", c=num_chunk, a=self.num_head_qk)
 
