@@ -18,6 +18,7 @@ trainer:
   load_checkpoint: false
   save_checkpoint: false
   log_interval: 50
+  eval_when_log: true
 
 optim:
   lr_scheduler:

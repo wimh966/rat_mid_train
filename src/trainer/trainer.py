@@ -255,7 +255,7 @@ class Trainer:
             t2 = time.time()
             self.step += 1
             if (self.step + 1) % self.log_interval == 0:
-                val_loss, val_metric = self.validate()
+                val_loss, val_metric = (self.validate() if self.config.trainer.eval_when_log else (0.0, 0.0))
                 self.task_wrapper.train()
                 self.logging_metrics.update({
                     "train_loss": round(loss.item(), 4),
