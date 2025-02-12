@@ -11,6 +11,7 @@ import torch.nn as nn
 from easydict import EasyDict
 from omegaconf import OmegaConf
 import torch.distributed as dist
+import torch.profiler as tp
 from ..utils import config as util_config
 from ..utils.registry import (
     data_registry,
@@ -79,6 +80,7 @@ class Trainer:
             self.task_wrapper = torch.nn.parallel.DistributedDataParallel(
                 self.task, device_ids=[self.local_rank], output_device=self.local_rank,
                 find_unused_parameters=True)  # we use self.task to show information, but task_wrapper for training and inference
+            self.task_wrapper = torch.compile(self.task_wrapper)
         self.set_logging()
         self.print_info()
 
@@ -214,6 +216,25 @@ class Trainer:
     def validate(self, ):
         pass
 
+    def speed(self, ):
+        self.task_wrapper.train()
+        trainloader_iter = iter(self.train_loader)
+        inputs, labels, *extra_args = next(trainloader_iter)
+        self.optimizer.zero_grad()
+
+        with tp.profile(schedule=tp.schedule(wait=2, warmup=2, active=6, repeat=1),
+                        on_trace_ready=tp.tensorboard_trace_handler("../../exp/speed/"),
+                        record_shapes=True,
+                        profile_memory=True,
+                        with_stack=True) as prof:
+            for idx in range(10):
+                self.optimizer.zero_grad()
+                loss, _ = self.forward(inputs, labels)
+                loss.backward()
+                self.optimizer.step()
+                self.lr_scheduler.step()
+                prof.step()  # Update profiler
+
     def train(self, ):
         if self.step >= self.max_step - 1:
             return
@@ -258,7 +279,7 @@ class Trainer:
                 val_loss, val_metric = (self.validate() if self.config.trainer.eval_when_log else (0.0, 0.0))
                 self.task_wrapper.train()
                 self.logging_metrics.update({
-                    "train_loss": round(loss.item(), 4),
+                    "train_loss": round(loss.item() * self.gradient_accumulation_steps, 4),
                     "val_loss": round(val_loss, 4),
                     f"val_{self.config.task.metric._name_}": val_metric,
                     "step": self.step,

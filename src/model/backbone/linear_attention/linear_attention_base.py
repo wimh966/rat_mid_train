@@ -135,9 +135,7 @@ class LinearAttentionBase(Base):
         pass
 
     @property
-    def nparams(
-        self,
-    ):
+    def nparams(self):
         return sum([w.numel() for w in self.parameters()])
 
     @staticmethod

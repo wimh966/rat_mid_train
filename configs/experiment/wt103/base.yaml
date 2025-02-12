@@ -24,6 +24,9 @@ optim:
   lr_scheduler:
     warmup_iter: 0.0
 
+wandb:
+  job_type: wt103
+
 model:
   backbone:
     num_layers: 2

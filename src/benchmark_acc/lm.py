@@ -32,6 +32,12 @@ for registry in registries:
 )
 def main(config):
     print(config)
+    if config.trainer.test_speed:
+        assert config.wandb_use is False
+        gpu_id = int(os.getenv("RANK", -1))
+        trainer = LMTrainer(config)
+        trainer.speed()
+        return
     lr_list = config.optim.optimizer.lr
     wd_list = config.optim.optimizer.weight_decay
     lr_list = [lr_list] if type(lr_list) is not ListConfig else lr_list
@@ -72,8 +78,6 @@ if __name__ == "__main__":
     local_rank = int(os.getenv("LOCAL_RANK", -1))
     if gpu_id != -1:
         torch.cuda.set_device(local_rank)
-        dist.init_process_group(
-            backend="nccl", world_size=world_size, rank=gpu_id, init_method="env://"
-        )
+        dist.init_process_group(backend="nccl", world_size=world_size, rank=gpu_id, init_method="env://")
 
     main()

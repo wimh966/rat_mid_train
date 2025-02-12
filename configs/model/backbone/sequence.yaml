@@ -2,7 +2,7 @@ _name_: sequence
 num_layers: 12
 d_model: 768
 bias: false
-ln: layernorm
+ln: rmsnorm
 dropout: 0.0
 init:
   _name_: fixed
