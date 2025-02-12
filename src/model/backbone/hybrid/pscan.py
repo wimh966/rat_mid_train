@@ -67,7 +67,7 @@ class HybridPscan(Base):
         self.gate_proj = nn.Linear(self.d_model, self.d_v + self.d_qk, bias=True, **factory_kwargs)
         self.input_norm = norm_registry["rmsnorm"](self.d_model, eps=1.0e-6, **factory_kwargs)
         # group norm per head
-        self.extra_norm = norm_registry["rmsnorm"](self.d_head_v, eps=1.0e-6, **factory_kwargs) if extra_norm else None
+        self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v, eps=1.0e-6, keep_shape=True, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
         self.conv_init = conv_init
