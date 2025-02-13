@@ -1,4 +1,3 @@
-from causal_conv1d import causal_conv1d_fn
 from flash_attn import flash_attn_func
 import torch
 import torch.nn as nn
@@ -9,7 +8,7 @@ from ....utils import config as util_config
 from ...base import Base
 from ..util import apply_rotary_pos_emb
 """
-act_fn should be identity, choices include out_gating, expand_qk and expand_v, num_head_qk, conv for q, k, and v.
+choices include out_gating, expand_qk and expand_v, num_head_qk.
 no extra normalization
 use flash attention for faster computation compared to the gated attention in linear_attentin_base
 TODO: support GQA, MQA
@@ -29,7 +28,6 @@ class Attention(Base):
         conv=False,
         d_conv=4,
         out_gating=False,
-        act_fn="identity", # silu, identity
         init=None,
         conv_init=None,
         **kwargs,
@@ -60,7 +58,6 @@ class Attention(Base):
         if self.conv:
             self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs))
             self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
-        self.act_fn = activation_registry[act_fn]
         self.input_norm = norm_registry["rmsnorm"](self.d_model, eps=1.0e-6, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
 
@@ -75,13 +72,6 @@ class Attention(Base):
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)
 
-    def conv_bias_act_split(self, xqk):
-        if self.conv:
-            xqk = causal_conv1d_fn(xqk.transpose(-1, -2), self.conv_weight, self.conv_bias).transpose(-1, -2)
-        xqk = self.act_fn(xqk)
-        x, q, k = torch.split(xqk, [self.d_v, self.d_qk, self.d_qk], dim=-1)
-        return x, q, k
-
     def apply_rope(self, q, k, **kwargs):
         cos, sin= kwargs.get("rotary_pos_emb", None)
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b a l h)
@@ -89,12 +79,13 @@ class Attention(Base):
 
     def prepare_input(self, hidden_states, **kwargs):
         zxqk = self.in_proj(hidden_states)
-        z, xqk = torch.split(zxqk, [self.d_v if self.out_gating else 0, self.d_v + 2 * self.d_qk], dim=-1)
-        x, q, k= self.conv_bias_act_split(xqk)
-        x = rearrange(x, "b l (a h) -> b a l h", a=self.num_head)
-        k = rearrange(k, "b l (a h) -> b a l h", a=self.num_head_qk).repeat(1, self.num_head // self.num_head_qk, 1, 1)
-        q = rearrange(q, "b l (a h) -> b a l h", a=self.num_head_qk).repeat(1, self.num_head // self.num_head_qk, 1, 1)
+        z, x, q, k = torch.split(zxqk, [self.d_v if self.out_gating else 0, self.d_v, self.d_qk, self.d_qk], dim=-1)
+        x = rearrange(x, "b l (a h) -> b l a h", a=self.num_head)
+        k = rearrange(k, "b l (a h) -> b a l h", a=self.num_head_qk)
+        q = rearrange(q, "b l (a h) -> b a l h", a=self.num_head_qk)
         q, k = self.apply_rope(q, k, **kwargs)
+        k = k.transpose(-2, -3)
+        q = q.transpose(-2, -3)
         return z, x, q, k
 
     def prepare_output(self, out, z=None): # (out: b a l p) 
