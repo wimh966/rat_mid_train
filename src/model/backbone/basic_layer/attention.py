@@ -30,6 +30,7 @@ class Attention(Base):
         out_gating=False,
         init=None,
         conv_init=None,
+        ln="rmsnorm",
         **kwargs,
     ):
         super().__init__()
@@ -58,7 +59,7 @@ class Attention(Base):
         if self.conv:
             self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs))
             self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
-        self.input_norm = norm_registry["rmsnorm"](self.d_model, eps=1.0e-6, **factory_kwargs)
+        self.input_norm = norm_registry[ln](self.d_model, eps=1.0e-6, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
 
         self.init = init

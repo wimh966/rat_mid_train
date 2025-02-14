@@ -10,6 +10,7 @@ bias: ${model.backbone.bias}
 d_conv: 4
 conv: false
 out_gating: false
+ln: ${model.backbone.ln}
 act_fn: identity
 init: ${model.backbone.init}
 conv_init:
