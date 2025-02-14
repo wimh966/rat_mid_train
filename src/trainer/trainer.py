@@ -80,7 +80,8 @@ class Trainer:
             self.task_wrapper = torch.nn.parallel.DistributedDataParallel(
                 self.task, device_ids=[self.local_rank], output_device=self.local_rank,
                 find_unused_parameters=True)  # we use self.task to show information, but task_wrapper for training and inference
-            self.task_wrapper = torch.compile(self.task_wrapper)
+            if self.config.trainer.torch_compile:
+                self.task_wrapper = torch.compile(self.task_wrapper)
         self.set_logging()
         self.print_info()
 
@@ -254,6 +255,7 @@ class Trainer:
         for i in train_iterator:
             torch.cuda.synchronize()
             t0 = time.time()  # TODO: Put the timing in callbacks
+            train_loss = 0.0
             for micro_step in range(self.gradient_accumulation_steps):
                 try:
                     inputs, labels, *extra_args = next(trainloader_iter)
@@ -264,6 +266,7 @@ class Trainer:
                 labels = labels.to("cuda", non_blocking=True)
                 loss, _ = self.forward(inputs, labels)
                 loss = loss / self.gradient_accumulation_steps
+                train_loss = train_loss + loss.item()
                 loss.backward()
             # finish the step
             if self.gradient_clipping is not False:
@@ -279,7 +282,7 @@ class Trainer:
                 val_loss, val_metric = (self.validate() if self.config.trainer.eval_when_log else (0.0, 0.0))
                 self.task_wrapper.train()
                 self.logging_metrics.update({
-                    "train_loss": round(loss.item() * self.gradient_accumulation_steps, 4),
+                    "train_loss": round(train_loss, 4),
                     "val_loss": round(val_loss, 4),
                     f"val_{self.config.task.metric._name_}": val_metric,
                     "step": self.step,

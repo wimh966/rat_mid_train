@@ -28,6 +28,7 @@ trainer:
   save_interval: 0.1
   log_interval: 50
   eval_when_log: false
+  torch_compile: true
   dtype: float32
   global_batch_size: null
   gradient_clipping: false

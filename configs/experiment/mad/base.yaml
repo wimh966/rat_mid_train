@@ -19,6 +19,7 @@ trainer:
   save_checkpoint: false
   log_interval: 100
   eval_when_log: true
+  torch_compile: false
 
 optim:
   lr_scheduler:
