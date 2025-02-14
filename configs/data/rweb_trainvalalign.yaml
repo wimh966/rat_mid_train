@@ -6,7 +6,7 @@ batch_size: 128
 global_batch_size: 512 # use 512 for refinedweb
 train:
   _name_: lm_ordered_fixed
-  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/refinedweb/llama-train-tmp.bin"
+  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/refinedweb/llama-train.bin"
   batch_size: ${..batch_size}
   global_batch_size: ${..global_batch_size}
   seq_len: ${..seq_len}

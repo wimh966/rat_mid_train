@@ -75,8 +75,8 @@ class HybridPscanLowRank(Base):
         self.x_reduce1 = nn.Linear(self.d_v * self.d_head_bc, rank, bias=False, **factory_kwargs)
         self.x_reduce2 = nn.Linear(rank, self.d_v, bias=False, **factory_kwargs)
         if self.tie_weight:
-            self.x_reduce1.weight = self.x_expand2.weight.T
-            self.x_reduce2.weight = self.x_expand1.weight.T
+            self.x_reduce1.weight = nn.Parameter(self.x_expand2.weight.T)
+            self.x_reduce2.weight = nn.Parameter(self.x_expand1.weight.T)
         self.fgate_expand1 = nn.Linear(self.d_v, rank, bias=False, **factory_kwargs)
         self.fgate_expand2 = nn.Linear(rank, self.d_v * self.d_head_bc, bias=False, **factory_kwargs)
         self.fgate_bias = nn.Parameter(torch.empty(self.d_qk + self.d_v * self.d_head_bc, **factory_kwargs))
