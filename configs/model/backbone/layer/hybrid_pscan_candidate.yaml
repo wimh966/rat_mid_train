@@ -16,5 +16,6 @@ act_fn: silu # identity
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform
+gate_bias: true
 tie_weight: false
 chunk_size: 32

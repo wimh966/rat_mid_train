@@ -59,7 +59,13 @@ class SequenceBackbone(Base):
             [SequenceBlock(seq_cell, hidden_cell, **kwargs) for i in range(num_layers)]
         )
         self.ln_f = norm_registry[ln](d_model)
-        self._init_weights(self.ln_f, init)
+        self.init_weights(init)
+
+    def init_weights(self, init_config):
+        for l in self.layers:
+            l.seq_layer.init_weights(init_config)
+            l.hidden_layer.init_weights(init_config)
+        self._init_weights(self.ln_f)
 
     def forward(
         self,
@@ -106,10 +112,7 @@ class SequenceBackbone(Base):
         )
 
     def nflops(self, bs, seq_len):
-        return (
-            self.layers[0].seq_layer.nflops(bs, seq_len)
-            + self.layers[0].hidden_layer.nflops(bs * seq_len)
-        ) * self.num_layers
+        return (self.layers[0].seq_layer.nflops(bs, seq_len) + self.layers[0].hidden_layer.nflops(bs * seq_len)) * self.num_layers
 
     @property
     def nparams(self):

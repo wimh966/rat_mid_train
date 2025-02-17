@@ -21,7 +21,6 @@ from ..utils.registry import (
     metric_registry
 )
 from ..task.task import BaseTask
-
 name2torchdtype = {
     "float32": torch.float32,
     "float16": torch.float16,
@@ -64,6 +63,8 @@ class Trainer:
 
         # dataloader, epoch, step
         self.config = EasyDict(OmegaConf.to_container(config, resolve=True, throw_on_missing=True))
+        self.train_dtype = name2torchdtype.get(self.config.trainer.dtype)
+
         self.step = -1
         self.max_epoch = self.config.trainer.max_epoch
         self.global_batch_size = self.config.trainer.global_batch_size
@@ -137,12 +138,11 @@ class Trainer:
     def build_task(
         self,
     ):
-        dtype = name2torchdtype.get(self.config.trainer.dtype)
         self.task = (util_config.instantiate(task_registry,
                                              config=self.config.task,
                                              model_config=self.config.model,
                                              device=self.device,
-                                             dtype=name2torchdtype.get(self.config.trainer.dtype)).to(self.device).to(dtype))
+                                             dtype=torch.float32))
 
     def build_optimizers(
         self,

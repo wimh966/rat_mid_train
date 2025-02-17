@@ -55,10 +55,6 @@ class GatedChunkAttention(LinearAttentionBase):
         if self.num_head_qk != 2 * self.num_head:
             self.offset_q = OffsetScale(self.d_qk, 2 * self.num_head // self.num_head_qk)
             self.offset_k = OffsetScale(self.d_qk, 2 * self.num_head // self.num_head_qk)
-        self.apply(lambda module: self._init_weights(module, init))
-
-    def _init_weights(self, module, init_config):
-        super()._init_weights(module, init_config)
 
     def prepare_input(self, hidden_states, **kwargs):
         if self.shift_tokens:

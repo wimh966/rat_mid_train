@@ -32,23 +32,16 @@ model:
   backbone:
     num_layers: 2
     d_model: 128
-    dropout: 0.1
+    dropout: 0.0
     bias: false
     init:
-      _name_: torch
+      _name_: fixed
+      initializer_range: 0.02
     seq_cell:
       d_head: 32
       out_gating: true
       expand_qk: 0.5
-
-  embedding:
-    init:
-      _name_: fixed
-      initializer_range: 0.02
-  head:
-    init:
-      _name_: fixed
-      initializer_range: 0.02
+      gate_bias: true
 task:
   metric:
     _name_: acc

@@ -14,8 +14,8 @@ class LMHead(Base):
         self.lm_head = nn.Linear(d_model, vocab_size, bias=False,
                                  device=kwargs.get("device", "cuda"), 
                                  dtype=kwargs.get("dtype", torch.float32))
-        self.apply(lambda module: self._init_weights(module=module, init_config=init))
         self.num_length = num_length # 0 means all, 1 means the last, ...
+        self.init_weights(init)
 
     def forward(self, input: torch.Tensor):
         if self.num_length > 0:

@@ -68,10 +68,9 @@ class LinearAttentionBase(Base):
         self.use_offsetscale = use_offsetscale
         if self.use_offsetscale:
             self.offset_q = self.offset_k = None
-        # self.apply(lambda module: self._init_weights(module, init))
 
-    def _init_weights(self, module, init_config):
-        super()._init_weights(module, init_config)
+    def init_weights(self, init_config):
+        super().init_weights(init_config)
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)

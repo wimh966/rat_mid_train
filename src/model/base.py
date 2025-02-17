@@ -10,15 +10,19 @@ class Base(nn.Module):
         super().__init__()
 
     @torch.no_grad()
-    def _init_weights(self, module, init_config): # be careful. initialization of nn.Parameter needed to be defined alone
-        """initialize the weight"""
-        if isinstance(module, (nn.Linear, nn.Embedding)):
-            init_func = util_config.instantiate(init_registry, init_config, partial=True)
-            init_func(weight=module.weight, bias=module.bias if hasattr(module, "bias") else None)
-        elif isinstance(module, (nn.LayerNorm)):
-            module.weight.data.fill_(1.0)
-            if getattr(module, "bias", None) is not None:
-                module.bias.data.zero_()
+    def init_weights(self, init_config):
+        init_func = util_config.instantiate(init_registry, init_config, partial=True)
+        for m in self.modules():
+            self._init_weights(m, init_func)
+
+    @torch.no_grad()
+    def _init_weights(self, m, init_func=None): # basic cell for init wegihts
+        if isinstance(m, (nn.Linear, nn.Embedding)):
+            init_func(weight=m.weight, bias=m.bias if hasattr(m, "bias") else None)
+        elif isinstance(m, (nn.LayerNorm)):
+            m.weight.data.fill_(1.0)
+            if getattr(m, "bias", None) is not None:
+                m.bias.data.zero_()
         else:
             pass
 

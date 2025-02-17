@@ -4,7 +4,8 @@ import torch.nn as nn
 import torch.nn.functional as F
 from einops import rearrange, repeat
 from .linear_attention_base import LinearAttentionBase
-from ....utils.registry import layer_registry, activation_registry
+from ....utils.registry import layer_registry, activation_registry, init_registry
+from ....utils import config as util_config
 from ..util import apply_rotary_pos_emb, segsum, OffsetScale
 # TODO: support special gate bias
 
@@ -73,10 +74,12 @@ class mLSTM(LinearAttentionBase):
         if self.num_head_qk != self.num_head and self.use_offsetscale:
             self.offset_q = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
             self.offset_k = OffsetScale(self.d_qk, self.num_head // self.num_head_qk)
-        self.apply(lambda module: self._init_weights(module, init))
 
-    def _init_weights(self, module, init_config):
-        super()._init_weights(module, init_config)
+    def init_weights(self, init_config):
+        super().init_weights(init_config)
+        if self.conv:
+            init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
+            init_func(self.conv_weight, self.conv_bias)
         if getattr(self.gate_proj, "bias", None) is not None:
             torch.nn.init.zeros_(self.gate_proj.weight)
             self.gate_proj.bias.data[: self.num_head] = torch.linspace(3, 6, self.num_head)

@@ -27,7 +27,7 @@ class LMTrainer(trainer.Trainer):
         assert self.config.task._name_ == "lm"
 
     def forward(self, input_ids, labels):
-        with torch.cuda.amp.autocast(enabled=True, dtype=torch.bfloat16):
+        with torch.cuda.amp.autocast(enabled=True, dtype=self.train_dtype):
             preds, *args = self.task_wrapper(input_ids=input_ids, seq_start=0, return_state=False)
         loss = self.task.get_loss(preds, labels)
         return loss, preds

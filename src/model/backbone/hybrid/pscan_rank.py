@@ -27,6 +27,7 @@ class HybridPscanLowRank(Base):
         d_conv=4,
         out_gating=False,
         extra_norm=False,
+        gate_bias=False,
         act_fn="silu", # silu, identity
         init=None,
         conv_init=None,
@@ -79,15 +80,14 @@ class HybridPscanLowRank(Base):
             self.x_reduce2.weight = nn.Parameter(self.x_expand1.weight.T)
         self.fgate_expand1 = nn.Linear(self.d_v, rank, bias=False, **factory_kwargs)
         self.fgate_expand2 = nn.Linear(rank, self.d_v * self.d_head_bc, bias=False, **factory_kwargs)
-        self.fgate_bias = nn.Parameter(torch.empty(self.d_qk + self.d_v * self.d_head_bc, **factory_kwargs))
-        self.apply(lambda module: self._init_weights(module, init))
+        self.fgate_bias = nn.Parameter(torch.empty(self.d_qk + self.d_v * self.d_head_bc, **factory_kwargs)) if gate_bias else None
 
-    def _init_weights(self, module, init_config):
-        super()._init_weights(module, init_config)
+    def init_weights(self, init_config):
+        super().init_weights(init_config)
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)
-        if self.chunk_size != 1:
+        if self.fgate_bias is not None and self.chunk_size != 1:
             torch.nn.init.uniform_(self.fgate_bias, 1, self.chunk_size - 1)
             self.fgate_bias.data = torch.log(self.fgate_bias.data)
 

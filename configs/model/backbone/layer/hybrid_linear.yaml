@@ -14,6 +14,7 @@ out_gating: false
 extra_norm: true
 act_fn: silu # identity
 init: ${model.backbone.init}
+gate_bias: true
 conv_init:
   _name_: torch_uniform
 chunk_size: 32

@@ -36,7 +36,6 @@ class FFN(Base):  # two layers + ln + residual connection
         self.fc2 = nn.Linear(d_ffn, self.d_model, bias=bias, **factory_kwargs)
         self.ln = norm_registry[ln](self.d_model)  # only support pre-normalization here
         self.dropout = nn.Dropout(p=dropout)
-        self.apply(lambda module: self._init_weights(module=module, init_config=init))
 
     def forward(self, input):
         shortcut = input

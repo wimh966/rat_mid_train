@@ -27,7 +27,7 @@ optim:
   optimizer:
     lr: 6.0e-4
     weight_decay: 0.1
-    betas: [0.9,0.000]
+    betas: [0.9,0.999]
   lr_scheduler:
     warmup_iter: 0.1
     eta_min: ${eval:"0.1 * ${optim.optimizer.lr}"}
@@ -36,7 +36,7 @@ model:
   backbone:
     num_layers: 6
     d_model: 512
-    dropout: 0.1
+    dropout: 0.0
     bias: false
     init:
       _name_: fixed
@@ -44,4 +44,4 @@ model:
     seq_cell:
       out_gating: true
       expand_qk: 0.5
-
+      gate_bias: true

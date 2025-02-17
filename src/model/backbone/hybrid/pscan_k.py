@@ -36,6 +36,7 @@ class HybridPscanK(Base):
         fgate_fn="sigmoid", # exp, sigmoid, igate: exp, fgate: sigmoid
         igate_fn="sigmoid", # exp, sigmoid, bind
         ogate_fn="sigmoid", # silu, sigmoid
+        gate_bias=False,
         chunk_size=32,
         expand_shared_g=False,
         expand_shared_bc=False,
@@ -75,7 +76,8 @@ class HybridPscanK(Base):
         self.fgate_fn = activation_registry.get(fgate_fn, fgate_fn)
         self.igate_fn = activation_registry.get(igate_fn, igate_fn)
         self.ogate_fn = activation_registry.get(ogate_fn, ogate_fn)
-        self.gate_proj = nn.Linear(self.d_model, 2 * self.d_v + 2 * self.d_qk, bias=False, **factory_kwargs)
+        # TODO: needs to be justify. add bias here or after expanding?
+        self.gate_proj = nn.Linear(self.d_model, 2 * self.d_v + 2 * self.d_qk, bias=gate_bias, **factory_kwargs)
         self.C_module = Reduce(self.d_v + self.d_qk, self.d_head_bc, shared=expand_shared_bc)
         self.B_module = Expand(self.d_v + self.d_qk, self.d_head_bc, shared=expand_shared_bc)
         self.fgate_module = Expand(self.d_v + self.d_qk, self.d_head_bc, bias=True, shared=expand_shared_g)
@@ -89,22 +91,16 @@ class HybridPscanK(Base):
         self.init = init
         self.conv_init = conv_init
 
-        self.apply(lambda module: self._init_weights(module, init))
+    def init_weights(self, init_config):
+        super().init_weights(init_config)
 
-    def _init_weights(self, module, init_config):
-        super()._init_weights(module, init_config)
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)
-        # if getattr(self.gate_proj, "bias", None) is not None and self.chunk_size != 1:
-            # torch.nn.init.uniform_(self.gate_proj.bias.data[:self.d_v + self.d_qk], 1, self.chunk_size - 1)
-            # self.gate_proj.bias.data[:self.d_v + self.d_qk] = torch.log(self.gate_proj.bias.data[:self.d_v + self.d_qk])
-            # self.gate_proj.bias.data[self.d_v + self.d_qk:] = -self.gate_proj.bias.data[:self.d_v + self.d_qk]
-
-        if self.chunk_size != 1:
-            torch.nn.init.uniform_(self.fgate_module.beta.data, 1, self.chunk_size - 1)
-            self.fgate_module.beta.data = torch.log(self.fgate_module.beta.data)
-            self.igate_module.beta.data = -self.fgate_module.beta.data
+        if getattr(self.gate_proj, "bias", None) is not None and self.chunk_size != 1:
+            torch.nn.init.uniform_(self.gate_proj.bias.data[:self.d_v + self.d_qk], 1, self.chunk_size - 1)
+            self.gate_proj.bias.data[:self.d_v + self.d_qk] = torch.log(self.gate_proj.bias.data[:self.d_v + self.d_qk])
+            self.gate_proj.bias.data[self.d_v + self.d_qk:] = -self.gate_proj.bias.data[:self.d_v + self.d_qk]
 
     def conv_bias_act_split(self, xQK):
         if self.conv:

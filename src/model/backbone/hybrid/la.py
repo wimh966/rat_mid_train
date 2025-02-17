@@ -28,6 +28,7 @@ class HybridLinear(Base):
         extra_norm=False,
         act_fn="silu", # silu, identity
         init=None,
+        gate_bias=True,
         conv_init=None,
         chunk_size=32,
         **kwargs,
@@ -54,7 +55,8 @@ class HybridLinear(Base):
         xbc_proj = 2 * self.d_head_bc + self.d_v
         in_proj = 2 * self.d_qk + xbc_proj + (self.d_v if self.out_gating else 0)
         self.in_proj = nn.Linear(self.d_model, in_proj, bias=bias, **factory_kwargs)
-        self.gate_proj = nn.Linear(self.d_model, 4 * self.num_head, bias=True, **factory_kwargs)
+        
+        self.gate_proj = nn.Linear(self.d_model, 4 * self.num_head, bias=gate_bias, **factory_kwargs)
         self.act_fn = activation_registry.get(act_fn, act_fn)
 
         self.d_conv = d_conv
@@ -69,10 +71,9 @@ class HybridLinear(Base):
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
 
-        self.apply(lambda module: self._init_weights(module, init))
+    def init_weights(self, init_config):
+        super().init_weights(init_config)
 
-    def _init_weights(self, module, init_config):
-        super()._init_weights(module, init_config)
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)

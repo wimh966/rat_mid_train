@@ -73,9 +73,8 @@ class LMEmbedding(Base):
             pass
         else:
             raise NotImplementedError
-
         self.drop = nn.Dropout(dropout)
-        self.apply(lambda module: self._init_weights(module=module, init_config=init))
+        self.init_weights(init)
 
     def forward(self, input_ids, seq_start=0):  # the position of seq_start
         bs, seq = input_ids.shape

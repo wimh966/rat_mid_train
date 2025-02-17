@@ -28,6 +28,7 @@ class HybridPscanMM(Base):
         out_gating=False,
         extra_norm=False,
         act_fn="silu", # silu, identity
+        gate_bias=False,
         init=None,
         conv_init=None,
         chunk_size=32,
@@ -61,7 +62,7 @@ class HybridPscanMM(Base):
             self.conv_bias = torch.nn.Parameter(torch.empty(xqk_proj, **factory_kwargs))
             self.conv_weight = torch.nn.Parameter(torch.empty(xqk_proj, self.d_conv, **factory_kwargs))
         self.act_fn = activation_registry[act_fn]
-        self.gate_proj = nn.Linear(self.d_model, self.d_v + self.d_qk, bias=True, **factory_kwargs)
+        self.gate_proj = nn.Linear(self.d_model, self.d_v + self.d_qk, bias=gate_bias, **factory_kwargs)
         self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
         # group norm per head
         self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v, eps=1.0e-6, keep_shape=True, **factory_kwargs) if extra_norm else None
@@ -72,10 +73,10 @@ class HybridPscanMM(Base):
         self.B_para = nn.Parameter(torch.ones(self.d_head_v, self.d_head_v * self.d_head_bc, **factory_kwargs))
         self.fgate_para = nn.Parameter(torch.ones(self.d_head_v, self.d_head_v * self.d_head_bc, **factory_kwargs))
         self.C_para = nn.Parameter(torch.ones(self.d_head_v * self.d_head_bc, self.d_head_v, **factory_kwargs))
-        self.apply(lambda module: self._init_weights(module, init))
 
-    def _init_weights(self, module, init_config):
-        super()._init_weights(module, init_config)
+    def init_weights(self, init_config):
+        super().init_weights(init_config)
+
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)
