@@ -28,6 +28,8 @@ trainer:
   save_checkpoint: false
   log_interval: 20
   eval_when_log: false
+  torch_compile: true
+  dtype: bfloat16
 
 wandb:
   job_type: refinedweb

@@ -142,7 +142,7 @@ class Trainer:
                                              config=self.config.task,
                                              model_config=self.config.model,
                                              device=self.device,
-                                             dtype=torch.float32))
+                                             dtype=torch.float32)).to(self.device).to(torch.float32)
 
     def build_optimizers(
         self,

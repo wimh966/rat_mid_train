@@ -111,7 +111,6 @@ class Expand(nn.Module):
         else:
             self.gamma = nn.Parameter(torch.ones(dim, expand_dim))
         self.beta = (nn.Parameter(torch.zeros(expand_dim)) if bias else None)
-        nn.init.normal_(self.gamma, std=0.02)
 
     def __repr__(self):
         return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_dim}, gamma={self.gamma.shape})"
@@ -136,7 +135,6 @@ class Reduce(nn.Module):
         else:
             self.gamma = nn.Parameter(torch.ones(dim, expand_dim))
         self.beta = (nn.Parameter(torch.zeros(expand_dim)) if bias else None)
-        nn.init.normal_(self.gamma, std=0.02)
 
     def __repr__(self):
         return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_dim}, gamma={self.gamma.shape})"

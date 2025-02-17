@@ -19,6 +19,7 @@ trainer:
   save_checkpoint: false
   log_interval: 50
   eval_when_log: true
+  dtype: bfloat16
 
 wandb:
   job_type: refinedweb

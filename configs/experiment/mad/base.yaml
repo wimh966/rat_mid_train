@@ -1,6 +1,6 @@
 # @package _global_ 
 defaults:
-  - /data: mad/cr
+  - /data: mad/sc
   - /model/backbone: sequence
   - /model/backbone/layer@model.backbone.seq_cell: linear_attention
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
@@ -20,10 +20,14 @@ trainer:
   log_interval: 100
   eval_when_log: true
   torch_compile: false
+  dtype: float32
 
 optim:
   lr_scheduler:
     warmup_iter: 0.0
+  optimizer:
+    lr: [5.0e-4,1.0e-4,1.0e-3]
+    weight_decay: [0.0,0.1]
 
 wandb:
   job_type: mad

@@ -6,7 +6,7 @@ from itertools import chain
 import numpy as np
 from tqdm import tqdm
 from transformers import LlamaTokenizer
-
+# TODO: no group here. It can be better by using group batches
 
 long_path = "/claire-rcp-scratch/shared/xwei/dataset/tiiuae___falcon-refinedweb/default-4033b99bd924aaad/0.0.0/0111277fb19b16f696664cde7f0cb90f833dec72db2cc73cfdf87e697f78fe02"
 cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/refinedweb_wot"
