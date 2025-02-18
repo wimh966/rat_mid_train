@@ -98,7 +98,6 @@ class Attention(Base):
         seq_len = hidden_states.shape[-2]
         hidden_states = self.input_norm(hidden_states)
         z, x, q, k = self.prepare_input(hidden_states, **kwargs)
-        q = q * self.d_head_qk ** -0.5
         attn_out = flash_attn_func(q, k, x, causal=True).reshape(batch_size, seq_len, self.d_v)
         final_out = self.prepare_output(attn_out, z) + block_shortcut
         return final_out, None
