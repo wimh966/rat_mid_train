@@ -55,7 +55,6 @@ class HybridLinear(Base):
         xbc_proj = 2 * self.d_head_bc + self.d_v
         in_proj = 2 * self.d_qk + xbc_proj + (self.d_v if self.out_gating else 0)
         self.in_proj = nn.Linear(self.d_model, in_proj, bias=bias, **factory_kwargs)
-        
         self.gate_proj = nn.Linear(self.d_model, 4 * self.num_head, bias=gate_bias, **factory_kwargs)
         self.act_fn = activation_registry.get(act_fn, act_fn)
 
