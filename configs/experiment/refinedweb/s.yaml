@@ -1,6 +1,6 @@
 # @package _global_ 
 defaults:
-  - /data: refinedweb
+  - /data: refinedweb_wot
   - /model/backbone: sequence
   - /model/backbone/layer@model.backbone.seq_cell: attention
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
@@ -15,10 +15,8 @@ data:
   batch_size: 64
   train:
     limit_tokens: ${eval:"2.2*10**9"}
-    tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/refinedweb_wot/llama-train.bin"
   val:
     limit_tokens: ${eval:"512000*1024"}
-    tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/refinedweb_wot/llama-val.bin"
 trainer:
   test_speed: false
   global_batch_size: ${data.global_batch_size}

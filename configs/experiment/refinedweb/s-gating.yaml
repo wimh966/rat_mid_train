@@ -1,6 +1,6 @@
 # @package _global_ 
 defaults:
-  - /data: refinedweb
+  - /data: refinedweb_wot
   - /model/backbone: sequence
   - /model/backbone/layer@model.backbone.seq_cell: hybrid_linear
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
@@ -13,7 +13,7 @@ defaults:
 
 data:
   seq_len: 1024
-  batch_size: 16
+  batch_size: 64
   train:
     limit_tokens: ${eval:"2.2*10**9"}
   val:
@@ -28,7 +28,7 @@ trainer:
   save_checkpoint: false
   log_interval: 20
   eval_when_log: false
-  torch_compile: false
+  torch_compile: true
   dtype: bfloat16
 
 wandb:

@@ -16,7 +16,7 @@ train:
   seed: ${trainer.seed}
 val:
   _name_: lm_ordered
-  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/refinedweb_wot/llama-val-tmp.bin"
+  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/refinedweb_wot/llama-val.bin"
   batch_size: ${..batch_size}
   global_batch_size: ${..global_batch_size}
   seq_len: ${..seq_len}

@@ -12,6 +12,7 @@ d_conv: 4
 conv: false
 out_gating: false
 extra_norm: true
+ln: ${model.backbone.ln}
 act_fn: silu # identity
 init: ${model.backbone.init}
 gate_bias: true
