@@ -17,5 +17,6 @@ init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform
 gate_bias: true
-tie_weight: false
 chunk_size: 32
+expand_shared_g: false
+expand_shared_bc: false

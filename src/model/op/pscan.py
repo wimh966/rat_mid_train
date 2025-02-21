@@ -151,6 +151,7 @@ class PScan(torch.autograd.Function):
             Xa[:, :, :-1, 1].add_(Aa[:, :, :-1, 1].mul(Xa[:, :, 1:, 0]))
             Aa[:, :, :-1, 1].mul_(Aa[:, :, 1:, 0])
 
+    @torch.compiler.disable()
     @staticmethod
     def forward(ctx, A_in, X_in):
         """
@@ -188,6 +189,7 @@ class PScan(torch.autograd.Function):
         # slice [:, :L] (cut if there was padding)
         return X.transpose(2, 1)[:, :L]
 
+    @torch.compiler.disable()
     @staticmethod
     def backward(ctx, grad_output_in):
         """

@@ -137,7 +137,6 @@ class HybridPscan(Base):
         intra_cbx = rearrange(intra_cbx, "(b c) l (a p) -> b a c l p", c=num_chunk, a=self.num_head)
         intra_cbx = self.extra_norm(intra_cbx) if self.extra_norm is not None else intra_cbx
 
-        intra_k = pscan(fgate_k.unsqueeze(-1), (igate_k * K).unsqueeze(-1)).squeeze(-1)
         intra_k = rearrange(intra_k, "(b c) l (a h) -> b a c l h", c=num_chunk, a=self.num_head_qk)
 
         intra_qk = torch.einsum("baclh,baclh->bacl", Q, intra_k)

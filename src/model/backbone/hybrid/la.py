@@ -90,7 +90,7 @@ class HybridLinear(Base):
     def conv_bias_act_split(self, xbc):
         if self.conv:
             xbc = causal_conv1d_fn(xbc.transpose(-1, -2), self.conv_weight, self.conv_bias).transpose(-1, -2)
-        xbc = self.act_fn(xbc)
+        # xbc = self.act_fn(xbc)
         x, b, c = torch.split(xbc, [self.d_v, self.d_head_bc, self.d_head_bc], dim=-1)
         return x, b, c
 
@@ -128,8 +128,8 @@ class HybridLinear(Base):
 
         intra_cb = torch.einsum("baclh,bacth,baclt -> baclt", c, b, score_segsum_intra[:, :self.num_head]) 
         intra_cbx = torch.einsum('baclt,bactp -> baclp', intra_cb, x)
-        intra_cbx = self.extra_norm(intra_cbx) if self.extra_norm is not None else intra_cbx
-
+        # intra_cbx = self.extra_norm(intra_cbx) if self.extra_norm is not None else intra_cbx
+        intra_cbx = self.act_fn(intra_cbx)
         intra_cbk = torch.einsum("baclt, bacth -> baclh", score_segsum_intra[:, self.num_head:], k)
         intra_qk = torch.einsum("baclp,baclp->bacl", q, intra_cbk)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
