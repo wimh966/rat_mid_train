@@ -40,7 +40,7 @@ class RNNPscan(Base):
         in_proj = 3 * self.d_v
         self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
         if conv:
-            self.conv_weight = nn.Parameter(torch.empty(in_proj, self.d_conv, **factory_kwargs))
+            self.conv_weight = nn.Parameter(torch.empty(self.d_v, self.d_conv, **factory_kwargs))
         self.act_fn = activation_registry[act_fn]
         self.gate_bias = nn.Parameter(torch.empty(self.d_v, **factory_kwargs)) # for the forget gate
         self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
@@ -57,15 +57,17 @@ class RNNPscan(Base):
         torch.nn.init.uniform_(self.gate_bias, 1, 1024)
         self.gate_bias.data = torch.log(self.gate_bias.data)
 
-    def conv_bias_act_split(self, zxg):
+    def conv_bias_act_split(self, x):
         if self.conv:
-            zxg = causal_conv1d_fn(zxg.transpose(-1, -2), self.conv_weight).transpose(-1, -2)
-        z, x, g = torch.sigmoid(zxg[..., :self.d_v]), self.act_fn(zxg[..., self.d_v: 2 * self.d_v]), torch.sigmoid(zxg[..., 2 * self.d_v:] + self.gate_bias)
-        return z, x, g
+            x = causal_conv1d_fn(x.transpose(-1, -2), self.conv_weight).transpose(-1, -2)
+            return self.act_fn(x)
+        return x
 
-    def prepare_input(self, hidden_states, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    def prepare_input(self, hidden_states, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         zxg = self.in_proj(hidden_states)
-        z, x, g = self.conv_bias_act_split(zxg)
+        z = torch.sigmoid(zxg[..., :self.d_v])
+        g = torch.sigmoid(zxg[..., 2 * self.d_v:] + self.gate_bias)
+        x = self.conv_bias_act_split(zxg[..., self.d_v: 2 * self.d_v])
         return z, x, g
 
     def prepare_output(self, out, z=None): # (out: b l p) 

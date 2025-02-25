@@ -1,6 +1,6 @@
 # @package _global_ 
 defaults:
-  - /data: refinedweb_wot
+  - /data: rweb_truncate
   - /model/backbone: sequence
   - /model/backbone/layer@model.backbone.seq_cell: hybrid_linear
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
@@ -14,10 +14,10 @@ defaults:
 data:
   seq_len: 1024
   batch_size: 64
-  train:
-    limit_tokens: ${eval:"2.2*10**9"}
-  val:
-    limit_tokens: ${eval:"512000*1024"}
+  # train:
+  #   limit_tokens: ${eval:"2.2*10**9"}
+  # val:
+  #   limit_tokens: ${eval:"512000*1024"}
 
 trainer:
   test_speed: false
@@ -40,13 +40,13 @@ optim:
     weight_decay: 0.1
     betas: [0.9,0.999]
   lr_scheduler:
-    warmup_iter: 0.1
+    warmup_iter: 0.01
     eta_min: ${eval:"0.1 * ${optim.optimizer.lr}"}
 
 model:
   backbone:
-    num_layers: 12
-    d_model: 768
+    num_layers: 6
+    d_model: 512
     dropout: 0.0
     bias: false
     ln: rmsnorm

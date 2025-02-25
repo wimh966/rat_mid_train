@@ -108,9 +108,11 @@ class Expand(nn.Module):
         self.shared = shared
         if self.shared:
             self.gamma = nn.Parameter(torch.ones(expand_dim))
+            self.beta = nn.Parameter(torch.zeros(expand_dim)) if bias else None
         else:
             self.gamma = nn.Parameter(torch.ones(dim, expand_dim))
-        self.beta = (nn.Parameter(torch.zeros(expand_dim)) if bias else None)
+            self.beta = nn.Parameter(torch.zeros(dim, expand_dim)) if bias else None
+        assert self.beta is None
 
     def __repr__(self):
         return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_dim}, gamma={self.gamma.shape})"
@@ -132,9 +134,10 @@ class Reduce(nn.Module):
         self.shared = shared
         if self.shared:
             self.gamma = nn.Parameter(torch.ones(expand_dim))
+            self.beta = nn.Parameter(torch.zeros(expand_dim)) if bias else None
         else:
             self.gamma = nn.Parameter(torch.ones(dim, expand_dim))
-        self.beta = (nn.Parameter(torch.zeros(expand_dim)) if bias else None)
+            self.beta = nn.Parameter(torch.zeros(dim, expand_dim)) if bias else None
 
     def __repr__(self):
         return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_dim}, gamma={self.gamma.shape})"

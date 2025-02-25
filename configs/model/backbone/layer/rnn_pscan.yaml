@@ -5,7 +5,7 @@ bias: ${model.backbone.bias}
 d_conv: 4
 conv: false
 out_gating: true
-extra_norm: true
+extra_norm: false
 act_fn: silu # identity
 init: ${model.backbone.init}
 conv_init:

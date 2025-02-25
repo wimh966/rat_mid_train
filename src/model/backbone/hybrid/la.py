@@ -8,6 +8,10 @@ from ....utils.registry import layer_registry, init_registry, activation_registr
 from ....utils import config as util_config
 from ...base import Base
 from ..util import apply_rotary_pos_emb, segsum
+#  Design based on attention, x, q, k and g, b, c (seperate thus very small), out gating
+#  1. whether to share g for k gating.  
+#  2. whether to use the extra norm. or extra norm + shortcut 3. whether to use conv and act_fn
+#  3. half q and k or q across heads and full k
 
 
 @layer_registry.register("hybrid_linear")
@@ -26,11 +30,11 @@ class HybridLinear(Base):
         d_conv=4,
         out_gating=False,
         extra_norm=False,
-        act_fn="silu", # silu, identity
         init=None,
-        gate_bias=True,
         conv_init=None,
         chunk_size=32,
+        shared_g=False,
+        extra_shortcut=False,
         **kwargs,
     ):
         super().__init__()
@@ -45,37 +49,36 @@ class HybridLinear(Base):
         assert self.d_model % self.num_head == 0
         assert self.d_qk % self.num_head_qk == 0
         assert self.num_head_qk == self.num_head
+        assert out_gating is True
+        assert bias is False
 
         self.d_head_qk = self.d_qk // self.num_head_qk
         self.d_head_v = self.d_v // self.num_head
         self.d_head_bc = d_head_bc
         self.out_gating = out_gating
-
+        self.shared_g = shared_g
+        self.extra_shortcut = extra_shortcut
         # q, k, x, z
         xbc_proj = 2 * self.d_head_bc + self.d_v
         in_proj = 2 * self.d_qk + xbc_proj + (self.d_v if self.out_gating else 0)
         self.in_proj = nn.Linear(self.d_model, in_proj, bias=bias, **factory_kwargs)
-        self.gate_proj = nn.Linear(self.d_model, 4 * self.num_head, bias=gate_bias, **factory_kwargs)
-        self.act_fn = activation_registry.get(act_fn, act_fn)
+        self.gate_proj = nn.Linear(self.d_model, 4 * self.num_head, bias=True, **factory_kwargs)
 
-        self.d_conv = d_conv
-        self.conv = conv
         self.conv_init = conv_init
-        if self.conv:
-            self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs))
-            self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
+        self.conv = conv
+        if conv:
+            self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, d_conv, **factory_kwargs))
 
         self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
-        self.extra_norm = norm_registry["rmsnorm"](self.d_head_v, **factory_kwargs) if extra_norm else None
+        self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v, keep_shape=True, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
 
     def init_weights(self, init_config):
         super().init_weights(init_config)
-
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-            init_func(self.conv_weight, self.conv_bias)
+            init_func(self.conv_weight)
 
         if getattr(self.gate_proj, "bias", None) is not None and self.chunk_size != 1:
             torch.nn.init.uniform_(self.gate_proj.bias.data[:2 * self.num_head], 1, self.chunk_size - 1)
@@ -89,8 +92,7 @@ class HybridLinear(Base):
 
     def conv_bias_act_split(self, xbc):
         if self.conv:
-            xbc = causal_conv1d_fn(xbc.transpose(-1, -2), self.conv_weight, self.conv_bias).transpose(-1, -2)
-        # xbc = self.act_fn(xbc)
+            xbc = causal_conv1d_fn(xbc.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
         x, b, c = torch.split(xbc, [self.d_v, self.d_head_bc, self.d_head_bc], dim=-1)
         return x, b, c
 
@@ -123,14 +125,15 @@ class HybridLinear(Base):
         f_gate, i_gate = self.prepare_gate(hidden_states) # (b a l)
         q, k, x, b, c, f_gate, i_gate = [rearrange(m, "b a (c l) ... -> b a c l ...", c=num_chunk) for m in (q, k, x, b, c, f_gate, i_gate)]
         q = q * self.d_head_qk ** -0.5
+        shortcut = x
         log_score_segsum = segsum(f_gate, i_gate)
         score_segsum_intra = torch.exp(log_score_segsum) # a dimension (b a c l)
-
         intra_cb = torch.einsum("baclh,bacth,baclt -> baclt", c, b, score_segsum_intra[:, :self.num_head]) 
+        # TLP
         intra_cbx = torch.einsum('baclt,bactp -> baclp', intra_cb, x)
-        # intra_cbx = self.extra_norm(intra_cbx) if self.extra_norm is not None else intra_cbx
-        intra_cbx = self.act_fn(intra_cbx)
-        intra_cbk = torch.einsum("baclt, bacth -> baclh", score_segsum_intra[:, self.num_head:], k)
+        intra_cbx = self.extra_norm(intra_cbx if not self.extra_shortcut else intra_cbx + shortcut) if self.extra_norm is not None else intra_cbx
+        # baclth TLP
+        intra_cbk = torch.einsum("baclt, bacth -> baclh", score_segsum_intra[:, self.num_head:] if not self.shared_g else score_segsum_intra[:, :self.num_head], k)
         intra_qk = torch.einsum("baclp,baclp->bacl", q, intra_cbk)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
         inter_qk = torch.einsum("baclp,bazp->baclz", q, intra_cbk[..., -1, :]).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3)

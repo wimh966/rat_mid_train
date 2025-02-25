@@ -26,6 +26,9 @@
 		},
 		{
 			"path": "../../mad-lab"
+		},
+		{
+			"path": "../../sq_model_claire"
 		}
 	],
 	"settings": {

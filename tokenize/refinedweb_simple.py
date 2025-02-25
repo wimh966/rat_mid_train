@@ -9,7 +9,7 @@ from transformers import LlamaTokenizer
 # TODO: no group here. It can be better by using group batches
 
 long_path = "/claire-rcp-scratch/shared/xwei/dataset/tiiuae___falcon-refinedweb/default-4033b99bd924aaad/0.0.0/0111277fb19b16f696664cde7f0cb90f833dec72db2cc73cfdf87e697f78fe02"
-cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/rweb_truncate"
+cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/rweb_truncate_backup"
 # tmp: 0.0->0.1 65B
 # tmp1: 0.1->0.2 66B
 # tmp2: 0.2->0.4 130B token # 0.2->0.3 66B
@@ -36,7 +36,7 @@ def tokenize(tokenizer, num_proc, dataset):
         eos_tokens = enc("</s>", truncation=False, padding=False, add_special_tokens=False)["input_ids"]
 
         def tokenize_process(example):
-            ids = enc(example["text"], truncation=True, padding=True, add_special_tokens=False)["input_ids"]
+            ids = enc(example["text"], truncation=True, padding=False, add_special_tokens=False)["input_ids"]
             ids = ids + eos_tokens
             out = {'ids': ids, 'len': len(ids)}
             return out
@@ -49,6 +49,10 @@ def tokenize(tokenizer, num_proc, dataset):
         desc="tokenizing the splits",
         num_proc=num_proc,
     )
+
+    def filter_length(example):
+        return example['len'] == 1025
+    tokenized = tokenized.filter(filter_length)
     print(tokenized)
     return tokenized
 
@@ -89,7 +93,7 @@ def main(args):
             refinedweb_chunk = load_dataset(path=long_path, split="train", data_files=f"falcon-refinedweb-train-0{i}{j}*-of-05379.arrow", num_proc=args.num_proc).shuffle(seed=i * 10 + j)
             total_rows = refinedweb_chunk.num_rows
             st_rows = 0 # int(0.0 * total_rows) + 1
-            selected_rows = int(0.02 * total_rows) # int(0.5 * total_rows)
+            selected_rows = int(0.05 * total_rows) # int(0.5 * total_rows)
             cur_chunk = refinedweb_chunk.select(range(st_rows, selected_rows)).rename_column("content", "text")
             del refinedweb_chunk
             print("begin to tokenize!")
@@ -99,7 +103,7 @@ def main(args):
 
     new_dataset = concatenate_datasets(new_dataset)
     # 0.001 0.1
-    new_dataset = new_dataset.train_test_split(test_size=0.05, seed=1005, shuffle=True)
+    new_dataset = new_dataset.train_test_split(test_size=0.1, seed=1005, shuffle=True)
 
     save_to_npmemmap("train", new_dataset["train"], args.tokenizer)
     save_to_npmemmap("val", new_dataset["test"], args.tokenizer)
