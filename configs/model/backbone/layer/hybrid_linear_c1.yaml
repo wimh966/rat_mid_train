@@ -1,0 +1,17 @@
+_name_: hybrid_linear_c1
+d_model: ${model.backbone.d_model}
+expand_v: 1.0
+d_head: 64
+d_head_bc: 32
+num_head: ${eval:${.d_model} // ${.d_head}}
+k_channel: ${.d_head}
+bias: ${model.backbone.bias}
+d_conv: 4
+conv: false
+out_gating: true
+extra_norm: false
+ln: ${model.backbone.ln}
+init: ${model.backbone.init}
+conv_init:
+  _name_: torch_uniform
+chunk_size: 1024

@@ -6,5 +6,5 @@ from .pscan_c3 import HybridPscanC3
 from .pscan_c4 import HybridPscanC4
 from .pscan_c1 import HybridPscanC1
 from .la import HybridLinear
-from .la_c1 import HybridLinearCandidate
+from .la_c1 import HybridLinearC1
 from .pscan_rank import HybridPscanLowRank

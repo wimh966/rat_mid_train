@@ -8,8 +8,8 @@ from ....utils.registry import layer_registry, init_registry, activation_registr
 from ....utils import config as util_config
 from ...base import Base
 from ..util import apply_rotary_pos_emb, segsum
-#  Design based on attention, x, q, k and g, b, c (seperate thus very small), out gating
-#  1. whether to share g for k gating.  
+#  Design based on attention, x, q, k and g, b, c (separate thus very small), out gating
+#  1. whether to share g for k gating.
 #  2. whether to use the extra norm. or extra norm + shortcut 3. whether to use conv and act_fn
 #  3. half q and k or q across heads and full k
 
@@ -132,7 +132,7 @@ class HybridLinear(Base):
         # TLP
         intra_cbx = torch.einsum('baclt,bactp -> baclp', intra_cb, x)
         intra_cbx = self.extra_norm(intra_cbx if not self.extra_shortcut else intra_cbx + shortcut) if self.extra_norm is not None else intra_cbx
-        # baclth TLP
+        # TLP
         intra_cbk = torch.einsum("baclt, bacth -> baclh", score_segsum_intra[:, self.num_head:] if not self.shared_g else score_segsum_intra[:, :self.num_head], k)
         intra_qk = torch.einsum("baclp,baclp->bacl", q, intra_cbk)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)

@@ -93,7 +93,7 @@ def main(args):
             refinedweb_chunk = load_dataset(path=long_path, split="train", data_files=f"falcon-refinedweb-train-0{i}{j}*-of-05379.arrow", num_proc=args.num_proc).shuffle(seed=i * 10 + j)
             total_rows = refinedweb_chunk.num_rows
             st_rows = 0 # int(0.0 * total_rows) + 1
-            selected_rows = int(0.05 * total_rows) # int(0.5 * total_rows)
+            selected_rows = int(0.02 * total_rows) # int(0.5 * total_rows)
             cur_chunk = refinedweb_chunk.select(range(st_rows, selected_rows)).rename_column("content", "text")
             del refinedweb_chunk
             print("begin to tokenize!")
