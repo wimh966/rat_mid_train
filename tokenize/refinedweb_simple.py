@@ -9,7 +9,7 @@ from transformers import LlamaTokenizer
 # TODO: no group here. It can be better by using group batches
 
 long_path = "/claire-rcp-scratch/shared/xwei/dataset/tiiuae___falcon-refinedweb/default-4033b99bd924aaad/0.0.0/0111277fb19b16f696664cde7f0cb90f833dec72db2cc73cfdf87e697f78fe02"
-cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/rweb_truncate_backup"
+cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/rweb_truncate_l2048"
 # tmp: 0.0->0.1 65B
 # tmp1: 0.1->0.2 66B
 # tmp2: 0.2->0.4 130B token # 0.2->0.3 66B
@@ -32,7 +32,7 @@ def tokenize(tokenizer, num_proc, dataset):
     elif tokenizer == "llama":
         enc = LlamaTokenizer.from_pretrained("huggyllama/llama-7b")
         enc.pad_token = enc.bos_token
-        enc.model_max_length = 1024
+        enc.model_max_length = 2048
         eos_tokens = enc("</s>", truncation=False, padding=False, add_special_tokens=False)["input_ids"]
 
         def tokenize_process(example):
@@ -51,7 +51,7 @@ def tokenize(tokenizer, num_proc, dataset):
     )
 
     def filter_length(example):
-        return example['len'] == 1025
+        return example['len'] == 2049
     tokenized = tokenized.filter(filter_length)
     print(tokenized)
     return tokenized

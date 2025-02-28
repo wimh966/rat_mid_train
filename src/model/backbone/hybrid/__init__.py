@@ -7,4 +7,7 @@ from .pscan_c4 import HybridPscanC4
 from .pscan_c1 import HybridPscanC1
 from .la import HybridLinear
 from .la_c1 import HybridLinearC1
+from .la_c2 import HybridLinearC2
+from .la_c3 import HybridLinearC3
+from .la_c3_double import HybridLinearC3Double
 from .pscan_rank import HybridPscanLowRank
