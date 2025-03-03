@@ -58,7 +58,7 @@ class HybridLinearC3Double(Base):
             self.conv_weight = torch.nn.Parameter(torch.empty(self.d_v + 2 * self.d_head_bc, d_conv, **factory_kwargs))
 
         self.input_norm = norm_registry[ln](self.d_model, **factory_kwargs)
-        self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v, keep_shape=True, **factory_kwargs) if extra_norm else None
+        self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_v + self.d_v, keep_shape=True, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
 
@@ -110,17 +110,18 @@ class HybridLinearC3Double(Base):
         hidden_states = self.input_norm(hidden_states)
         x, b, c, z, q, k = self.prepare_input(hidden_states, **kwargs)
         f_gate, i_gate = self.prepare_gate(hidden_states)
+        k = k.repeat(1, self.num_head, 1, 1) # (b a l p)
         q, k, x, b, c, f_gate, i_gate = [rearrange(m, "b a (c l) ... -> b a c l ...", c=num_chunk) for m in (q, k, x, b, c, f_gate, i_gate)]
-
-        shortcut = x
+        xk = torch.cat([x, k], dim=-1)
+        shortcut = xk
         log_score_segsum = segsum(f_gate, i_gate)
         score_segsum_intra = torch.exp(log_score_segsum) # a dimension (b a c l)
         # Training: T^2H, T^A, T^2P; Inference: 2PH+PH
         intra_cb = torch.einsum("baclh,bacth,baclt -> baclt", c, b, score_segsum_intra) 
-        intra_cbx = torch.einsum("baclt,bactp -> baclp", intra_cb, x)
-        intra_cbx = self.extra_norm(intra_cbx + shortcut) if self.extra_norm is not None else intra_cbx
+        intra_cbx = torch.einsum("baclt,bactp -> baclp", intra_cb, xk)
+        intra_cbxk = self.extra_norm(intra_cbx + shortcut) if self.extra_norm is not None else intra_cbx
         # Training: TLP+2TCP; Inference: 2P+2CP
-        intra_cbk = torch.einsum("baclt,bacth->baclh", score_segsum_intra, k)
+        intra_cbx, intra_cbk = intra_cbxk[..., :self.d_head_qk], intra_cbxk[..., self.d_head_qk:]
         intra_qk = torch.einsum("baclp,baclp->bacl", q, intra_cbk)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
         inter_qk = torch.einsum("baclp,bazp->baclz", q, intra_cbk[..., -1, :]).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3)

@@ -52,7 +52,6 @@ class HybridLinearC2(Base):
         self.conv = conv
         if conv:
             self.conv_weight = torch.nn.Parameter(torch.empty(2 * self.d_model, d_conv, **factory_kwargs))
-
         self.input_norm = norm_registry[ln](self.d_model, **factory_kwargs)
         self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_model, keep_shape=True, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_model, self.d_model, bias=bias, **factory_kwargs)

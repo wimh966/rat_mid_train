@@ -60,7 +60,7 @@ class LinearAttentionCustom(Base):
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight)
-        torch.nn.init.uniform_(self.gate_proj.bias.data[:self.num_head], 1, 1023)
+        torch.nn.init.uniform_(self.gate_proj.bias.data[:self.num_head], 1, 2047)
         self.gate_proj.bias.data[: self.num_head] = torch.log(self.gate_proj.bias.data[: self.num_head])
         self.gate_proj.bias.data[self.num_head:] = -self.gate_proj.bias.data[: self.num_head]
 

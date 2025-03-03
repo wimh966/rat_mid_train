@@ -1,5 +1,6 @@
 # based linear attention, and we hide q, k, and g
 # should try expanded k as well, and also different learning methods on this
+# please back to the original gating!!!! no shared gating here! I mean it can be a bit weird that you use non-shared gating here. It can be!!1
 from causal_conv1d import causal_conv1d_fn
 import torch
 import torch.nn as nn
@@ -74,6 +75,8 @@ class HybridLinearC3(Base):
         if self.conv:
             xbc = causal_conv1d_fn(xbc.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
         x, b, c = torch.split(xbc, [self.d_model, self.d_model // 2, self.d_model // 2], dim=-1)
+        b = b + 1.0
+        c = c + 1.0
         return x, b, c
 
     def apply_rope(self, q, k, **kwargs):
@@ -118,7 +121,6 @@ class HybridLinearC3(Base):
         intra_cb = torch.einsum("baclh,bacth,baclt -> baclt", c, b, score_segsum_intra) 
         intra_cbx = torch.einsum("baclt,bactp -> baclp", intra_cb, x)
         intra_cbx = self.extra_norm(intra_cbx + shortcut) if self.extra_norm is not None else intra_cbx
-
         intra_cbk = torch.einsum("baclt,bacth->baclh", score_segsum_intra, k)
         intra_qk = torch.einsum("baclp,baclp->bacl", q, intra_cbk)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
