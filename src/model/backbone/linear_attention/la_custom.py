@@ -27,6 +27,7 @@ class LinearAttentionCustom(Base):
         init=None,
         ln="rmsnorm",
         conv_init=None,
+        chunk_size=256, # enable chunk_wise training
         **kwargs,
     ):
         super().__init__()
@@ -36,7 +37,7 @@ class LinearAttentionCustom(Base):
         self.num_head = num_head
         self.out_gating = out_gating
         self.d_head = d_head
-
+        self.chunk_size = chunk_size
         assert self.d_model % self.num_head == 0 and self.d_model // self.num_head == self.d_head
         assert out_gating is True
         assert bias is False
@@ -68,6 +69,8 @@ class LinearAttentionCustom(Base):
         if self.conv:
             xbc = causal_conv1d_fn(xbc.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
         x, b, c = torch.split(xbc, [self.d_model, self.d_model // 2, self.d_model // 2], dim=-1)
+        b = b + 1.0
+        c = c + 1.0
         return x, b, c
 
     def prepare_input(self, hidden_states) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -88,17 +91,30 @@ class LinearAttentionCustom(Base):
 
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
+        seq_len = hidden_states.shape[-2]
+        assert seq_len % self.chunk_size == 0
+        num_chunk = seq_len // self.chunk_size
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
         x, b, c, z = self.prepare_input(hidden_states)
         f_gate, i_gate = self.prepare_gate(hidden_states)
+        x, b, c, f_gate, i_gate = [rearrange(m, "b a (c l) ... -> b a c l ...", c=num_chunk) for m in (x, b, c, f_gate, i_gate)]
         shortcut = x
         log_score_segsum = segsum(f_gate, i_gate)
-        score_segsum_intra = torch.exp(log_score_segsum) # a dimension (b a c l)
-        intra_cb = torch.einsum("balh,bath,balt -> balt", c, b, score_segsum_intra) 
-        intra_cbx = torch.einsum("balt,batp -> balp", intra_cb, x)
-        intra_cbx = self.extra_norm(intra_cbx + shortcut) if self.extra_norm is not None else intra_cbx
-        out = rearrange(intra_cbx, "b a l p -> b l (a p)")
+        score_segsum_intra = torch.exp(log_score_segsum) # a dimension (b a c l t)
+        # inner chunk
+        quad_qk = torch.einsum("baclh,bacth,baclt->baclt", c, b, score_segsum_intra) # (b, a, c, l, t)
+        quad_out = torch.einsum("baclt,bacth -> baclh", quad_qk, x)
+        # inter chunk
+        score_cumsum = torch.cumsum(f_gate, dim=-1) # (b a c l)
+        lin_kv_chunk = torch.einsum("baclh,bacl,baclp -> bachp", b, score_segsum_intra[..., -1, :], x) # (b a c h p)
+        lin_kv_chunk = F.pad(lin_kv_chunk, (0, 0, 0, 0, 1, 0)) 
+        lin_score_segsum = segsum(F.pad(score_cumsum[..., -1], (1, 0)))
+        lin_kv = torch.einsum("bazc,bachp->bazhp", torch.exp(lin_score_segsum), lin_kv_chunk)
+        lin_out = torch.einsum("baclh,bacl,bachp -> baclp", c, torch.exp(score_cumsum), lin_kv[:, :, :-1])
+        out = lin_out + quad_out
+        out = self.extra_norm(out + shortcut) if self.extra_norm is not None else out
+        out = rearrange(out, "b a c l p -> b (c l) (a p)")
         final_out = self.prepare_output(out, z) + block_shortcut
         return final_out, None
 

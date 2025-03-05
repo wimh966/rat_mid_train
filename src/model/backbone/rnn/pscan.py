@@ -24,6 +24,7 @@ class RNNPscan(Base):
         act_fn="silu", # silu, identity
         init=None,
         conv_init=None,
+        seq_len=1024,
         **kwargs,
     ):
         super().__init__()
@@ -48,19 +49,19 @@ class RNNPscan(Base):
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
         self.conv_init = conv_init
+        self.seq_len = seq_len
 
     def init_weights(self, init_config):
         super().init_weights(init_config)
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, None)
-        torch.nn.init.uniform_(self.gate_bias, 1, 1024)
+        torch.nn.init.uniform_(self.gate_bias, 1, self.seq_len - 1)
         self.gate_bias.data = torch.log(self.gate_bias.data)
 
     def conv_bias_act_split(self, x):
         if self.conv:
-            x = causal_conv1d_fn(x.transpose(-1, -2), self.conv_weight).transpose(-1, -2)
-            return self.act_fn(x)
+            x = causal_conv1d_fn(x.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
         return x
 
     def prepare_input(self, hidden_states, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -71,7 +72,7 @@ class RNNPscan(Base):
         return z, x, g
 
     def prepare_output(self, out, z=None): # (out: b l p) 
-        out = self.extra_norm(out) if self.extra_norm is not None else out
+        # out = self.extra_norm(out) if self.extra_norm is not None else out
         out = z * out
         return self.out_proj(out)
 

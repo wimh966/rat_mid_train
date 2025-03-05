@@ -13,6 +13,7 @@ from omegaconf import OmegaConf
 import torch.distributed as dist
 import torch.profiler as tp
 from ..utils import config as util_config
+from ..utils import convert_load_ckpt
 from ..utils.registry import (
     data_registry,
     task_registry,
@@ -142,7 +143,10 @@ class Trainer:
                                              config=self.config.task,
                                              model_config=self.config.model,
                                              device=self.device,
-                                             dtype=torch.float32)).to(self.device).to(torch.float32)
+                                             dtype=torch.float32))
+        if self.config.trainer.pretrained_path is not None:
+            convert_load_ckpt.convert(self.task, self.config.trainer.pretrained_path)
+        self.task = self.task.to(self.device).to(torch.float32)
 
     def build_optimizers(
         self,

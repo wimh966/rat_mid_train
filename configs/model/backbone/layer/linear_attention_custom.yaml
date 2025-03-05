@@ -12,3 +12,4 @@ ln: ${model.backbone.ln}
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform
+chunk_size: 256 # chunk-wise training

@@ -76,13 +76,14 @@ class HybridPscanC2(Base):
 
     def conv_bias_act_split(self, x):
         if self.conv:
-            x = causal_conv1d_fn(x.transpose(-1, -2), self.conv_weight).transpose(-1, -2)
-            return self.act_fn(x)
+            x = causal_conv1d_fn(x.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
         return x
 
     def apply_rope(self, q, k, **kwargs):
         cos, sin = kwargs.get("rotary_pos_emb", None)
-        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b a l h)
+        cos = cos[:, :, :self.chunk_size].unsqueeze(2)
+        sin = sin[:, :, :self.chunk_size].unsqueeze(2)
+        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b a c l h)
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
     def prepare_input(self, hidden_states, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -91,8 +92,6 @@ class HybridPscanC2(Base):
         qk = self.qk_proj(hidden_states)
         q = (qk[..., :self.d_head_v]).unsqueeze(1)
         k = (qk[..., self.d_head_v:]).unsqueeze(1)
-        if self.rope:
-            q, k = self.apply_rope(q, k, **kwargs)
         return z, x, g, q, k
 
     def prepare_output(self, out, z=None): # (out: b l p) 
@@ -107,8 +106,11 @@ class HybridPscanC2(Base):
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
         z, x, g, q, k = self.prepare_input(hidden_states, **kwargs)
-        q = rearrange(q * (self.d_head_v ** -0.5), "b a (c l) p -> b a c l p", c=num_chunk)
-        k = rearrange(k, "b a (c l) p -> (b c) l (a p)", c=num_chunk).repeat(1, 1, self.num_head)
+        q = rearrange(q, "b a (c l) p -> b a c l p", c=num_chunk)
+        k = rearrange(k, "b a (c l) p -> b a c l p", c=num_chunk)
+        q, k = self.apply_rope(q, k, **kwargs)
+        # q = q * (self.d_head_v ** -0.5)
+        k = rearrange(k, "b a c l p -> (b c) l (a p)", c=num_chunk).repeat(1, 1, self.num_head)
         g, x = [rearrange(m, "b (c l) ... -> (b c) l ...", c=num_chunk) for m in (g, x )]
         g = g.repeat(1, 1, 2)
         intra_xk = pscan(g.unsqueeze(-1), ((1.0 - g) * torch.cat([x, k], dim=-1)).unsqueeze(-1)).squeeze(-1)

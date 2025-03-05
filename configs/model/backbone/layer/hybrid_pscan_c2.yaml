@@ -6,11 +6,11 @@ num_head: ${eval:${.d_model} // ${.d_head}}
 k_channel: ${.d_head}
 bias: ${model.backbone.bias}
 d_conv: 4
-conv: true
+conv: false
 out_gating: true
 extra_norm: false
 act_fn: silu # identity
-rope: false
+rope: true
 init: ${model.backbone.init}
 conv_init:
   _name_: torch_uniform

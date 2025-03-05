@@ -33,3 +33,4 @@ trainer:
   global_batch_size: null
   gradient_clipping: false
   check_gradient_norm: false
+  pretrained_path: null

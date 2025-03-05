@@ -46,6 +46,7 @@ class LMOrderedDataloader:  # ensure that we only iterate it just once. Otherwis
         nsamples_per_gpu = self.nsamples // ngpus
         self.start = max(self.gpu_id, 0) * nsamples_per_gpu
         self.end = self.start + nsamples_per_gpu  # [start, end)
+        self.ignore_input_index = kwargs.get("ignore_input_index", -1)
 
     def __len__(self):
         return (self.end - self.start) // self.batch_size
@@ -61,6 +62,7 @@ class LMOrderedDataloader:  # ensure that we only iterate it just once. Otherwis
         )
         x = torch.from_numpy(arr[:-1].astype(np.int64)).reshape(self.batch_size, self.seq_len)
         y = torch.from_numpy(arr[1:].astype(np.int64)).reshape(self.batch_size, self.seq_len)
+        y = torch.where(x == self.ignore_input_index, -100, y)
         x, y = x.pin_memory().to("cuda", non_blocking=True), y.pin_memory().to("cuda", non_blocking=True)
         return x, y  # return input and labels in torch format
 
@@ -109,6 +111,7 @@ class LMRandomDataloader:  # Random sampling all the data, limit_tokens restrict
         self.start = max(self.gpu_id, 0) * nsamples_per_gpu
         self.end = self.start + nsamples_per_gpu  # [start, end)
         self.gen = torch.Generator().manual_seed(self.seed + max(self.gpu_id, 0))
+        self.ignore_input_index = kwargs.get("ignore_input_index", -1)
 
     def __len__(self):
         return (self.end - self.start) // self.batch_size
@@ -122,6 +125,7 @@ class LMRandomDataloader:  # Random sampling all the data, limit_tokens restrict
         ids = torch.randint(len(arr) - self.seq_len - 1, (self.batch_size,), generator=self.gen)
         x = torch.stack([torch.from_numpy((arr[id: id + self.seq_len]).astype(np.int64)) for id in ids])
         y = torch.stack([torch.from_numpy((arr[id + 1 : id + 1 + self.seq_len]).astype(np.int64)) for id in ids])
+        y = torch.where(x == self.ignore_input_index, -100, y)
         x, y = x.pin_memory().to("cuda", non_blocking=True), y.pin_memory().to("cuda", non_blocking=True)
         return x, y
 
@@ -168,6 +172,7 @@ class LMOrderedDataloaderFixed:  # fixed sequence length
         nsamples_per_gpu = self.nsamples // ngpus
         self.start = max(self.gpu_id, 0) * nsamples_per_gpu
         self.end = self.start + nsamples_per_gpu  # [start, end)
+        self.ignore_input_index = kwargs.get("ignore_input_index", -1)
 
     def __len__(self):
         return (self.end - self.start) // self.batch_size
@@ -183,6 +188,7 @@ class LMOrderedDataloaderFixed:  # fixed sequence length
         )
         x = torch.from_numpy(arr[:, :-1].astype(np.int64))
         y = torch.from_numpy(arr[:, 1:].astype(np.int64))
+        y = torch.where(x == self.ignore_input_index, -100, y)
         x, y = x.pin_memory().to("cuda", non_blocking=True), y.pin_memory().to("cuda", non_blocking=True)
         return x, y  # return input and labels in torch format
 

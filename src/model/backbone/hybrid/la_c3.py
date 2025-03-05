@@ -20,7 +20,6 @@ class HybridLinearC3(Base):
         self,
         d_model,
         num_head=8,
-        num_head_qk=1,
         d_head=64,
         bias=False,
         conv=False,
@@ -41,21 +40,19 @@ class HybridLinearC3(Base):
         self.out_gating = out_gating
         self.d_head = d_head
         self.chunk_size = chunk_size
-        self.num_head_qk = num_head_qk
 
         assert self.d_model % self.num_head == 0 and self.d_model // self.num_head == self.d_head
         assert out_gating is True
         assert bias is False
         assert self.d_model % 2 == 0
-        assert self.num_head % self.num_head_qk == 0
         self.in_proj = nn.Linear(self.d_model, 3 * self.d_model, bias=bias, **factory_kwargs)
         self.gate_proj = nn.Linear(self.d_model, 2 * self.num_head, bias=True, **factory_kwargs)
-        self.qk_proj = nn.Linear(self.d_model, 2 * self.num_head_qk * self.d_head, bias=bias, **factory_kwargs)
+        self.qk_proj = nn.Linear(self.d_model, 2 * self.d_head, bias=bias, **factory_kwargs)
         self.conv_init = conv_init
         self.conv = conv
         if conv:
             self.conv_weight = torch.nn.Parameter(torch.empty(2 * self.d_model, d_conv, **factory_kwargs))
-
+            self.conv_bias = torch.nn.Parameter(torch.empty(2 * self.d_model, **factory_kwargs))
         self.input_norm = norm_registry[ln](self.d_model, **factory_kwargs)
         self.extra_norm = norm_registry["mh_rmsnorm"](self.num_head, self.d_model, keep_shape=True, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_model, self.d_model, bias=bias, **factory_kwargs)
@@ -65,23 +62,23 @@ class HybridLinearC3(Base):
         super().init_weights(init_config)
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-            init_func(self.conv_weight)
-        if getattr(self.gate_proj, "bias", None) is not None and self.chunk_size != 1:
+            init_func(self.conv_weight, self.conv_bias)
+        if self.chunk_size != 1:
             torch.nn.init.uniform_(self.gate_proj.bias.data[:self.num_head], 1, self.chunk_size - 1)
             self.gate_proj.bias.data[:self.num_head] = torch.log(self.gate_proj.bias.data[:self.num_head])
             self.gate_proj.bias.data[self.num_head:] = -self.gate_proj.bias.data[:self.num_head]
 
     def conv_bias_act_split(self, xbc):
         if self.conv:
-            xbc = causal_conv1d_fn(xbc.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
+            xbc = causal_conv1d_fn(xbc.transpose(-1, -2), self.conv_weight, self.conv_bias, activation="silu").transpose(-1, -2)
         x, b, c = torch.split(xbc, [self.d_model, self.d_model // 2, self.d_model // 2], dim=-1)
-        b = b + 1.0
-        c = c + 1.0
         return x, b, c
 
     def apply_rope(self, q, k, **kwargs):
         cos, sin = kwargs.get("rotary_pos_emb", None)
-        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b a l h)
+        cos = cos[:, :, :self.chunk_size].unsqueeze(2)  # (b a c l h)
+        sin = sin[:, :, :self.chunk_size].unsqueeze(2)
+        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b a c l h)
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
     def prepare_input(self, hidden_states, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
@@ -90,9 +87,8 @@ class HybridLinearC3(Base):
         x, b, c = self.conv_bias_act_split(xbcz[..., : 2 * self.d_model])
         qk = self.qk_proj(hidden_states)
         x, b, c = [rearrange(m, "b l (a p) -> b a l p", a=self.num_head) for m in (x, b, c)]
-        q = rearrange(qk[..., :self.num_head_qk * self.d_head], "b l (a p) -> b a l p", a=self.num_head_qk).repeat(1, self.num_head // self.num_head_qk, 1, 1)
-        k = rearrange(qk[..., self.num_head_qk * self.d_head:], "b l (a p) -> b a l p", a=self.num_head_qk).repeat(1, self.num_head // self.num_head_qk, 1, 1)
-        q, k = self.apply_rope(q, k, **kwargs)
+        q = qk[..., :self.d_head].unsqueeze(1)
+        k = qk[..., self.d_head:].unsqueeze(1)
         return x, b, c, z, q, k
 
     def prepare_output(self, out, z=None):
@@ -114,7 +110,7 @@ class HybridLinearC3(Base):
         x, b, c, z, q, k = self.prepare_input(hidden_states, **kwargs)
         f_gate, i_gate = self.prepare_gate(hidden_states)
         q, k, x, b, c, f_gate, i_gate = [rearrange(m, "b a (c l) ... -> b a c l ...", c=num_chunk) for m in (q, k, x, b, c, f_gate, i_gate)]
-
+        q, k = self.apply_rope(q, k, **kwargs)
         shortcut = x
         log_score_segsum = segsum(f_gate, i_gate)
         score_segsum_intra = torch.exp(log_score_segsum) # a dimension (b a c l)
