@@ -59,14 +59,14 @@ class SequenceBackbone(Base):
         self.layers = nn.ModuleList(
             [SequenceBlock(seq_cell, hidden_cell, **kwargs) for i in range(num_layers)]
         )
-        self.ln_f = norm_registry[ln](d_model)
+        self.ln = norm_registry[ln](d_model)
         self.init_weights(init)
 
     def init_weights(self, init_config):
         for l in self.layers:
             l.seq_layer.init_weights(init_config)
             l.hidden_layer.init_weights(init_config)
-        self._init_weights(self.ln_f)
+        self._init_weights(self.ln)
 
     def forward(
         self,
@@ -79,7 +79,7 @@ class SequenceBackbone(Base):
             hidden_states, state = layer(hidden_states, return_state=return_state, **kwargs)
             if return_state:
                 state_list.append(state)
-        hidden_states = self.ln_f(hidden_states)
+        hidden_states = self.ln(hidden_states)
         return hidden_states, torch.stack(state_list) if return_state else None
 
     def step(self, hidden_states, state=None, **kwargs):
@@ -87,7 +87,7 @@ class SequenceBackbone(Base):
         for i, layer in enumerate(self.layers):
             hidden_states, new_state = layer.step(hidden_states, state[i], **kwargs)
             new_state_list.append(new_state)
-        hidden_states = self.ln_f(hidden_states)
+        hidden_states = self.ln(hidden_states)
         return hidden_states, torch.stack(new_state_list)
 
     @property

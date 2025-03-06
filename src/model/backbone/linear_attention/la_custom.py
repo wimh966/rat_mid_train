@@ -69,8 +69,6 @@ class LinearAttentionCustom(Base):
         if self.conv:
             xbc = causal_conv1d_fn(xbc.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
         x, b, c = torch.split(xbc, [self.d_model, self.d_model // 2, self.d_model // 2], dim=-1)
-        b = b + 1.0
-        c = c + 1.0
         return x, b, c
 
     def prepare_input(self, hidden_states) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:

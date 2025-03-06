@@ -9,18 +9,16 @@ from transformers import LlamaTokenizer
 # TODO: no group here. It can be better by using group batches
 
 long_path = "/claire-rcp-scratch/shared/xwei/dataset/tiiuae___falcon-refinedweb/default-4033b99bd924aaad/0.0.0/0111277fb19b16f696664cde7f0cb90f833dec72db2cc73cfdf87e697f78fe02"
-cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/refinedweb_wot"
+cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/refinedweb"
 # tmp: 0.0->0.1 65B
 # tmp1: 0.1->0.2 66B
 # tmp2: 0.2->0.4 130B token # 0.2->0.3 66B
 # tmp3: 0.4-0.55 100B token # 0.3->0.4 66B
 # tmp4: 0.4->0.5 60B token
-
-# prepare for a 10B dataset  0.02
+# prepare for a 10B dataset 0.02
 
 
 def tokenize(tokenizer, num_proc, dataset):
-
     if tokenizer == "gpt2":
         enc = tiktoken.get_encoding("gpt2")
         def tokenize_process(example):
@@ -28,15 +26,20 @@ def tokenize(tokenizer, num_proc, dataset):
             ids.append(enc.eot_token)
             out = {"ids": ids, 'len': len(ids)}
             return out
-
     elif tokenizer == "llama":
         enc = LlamaTokenizer.from_pretrained("huggyllama/llama-7b")
         eos_tokens = enc("</s>", truncation=False, padding=False, add_special_tokens=False)["input_ids"]
-
         def tokenize_process(example):
             ids = enc(example["text"], truncation=False, padding=False, add_special_tokens=False)["input_ids"]
             ids = ids + eos_tokens
             out = {'ids': ids, 'len': len(ids)}
+            return out
+    elif tokenizer == "opt":
+        # 22B for train and 1B for test
+        enc = AutoTokenizer.from_pretrained("facebook/opt-125m")
+        def tokenize_process(example):
+            ids = enc(example["text"], truncation=False, padding=False)["input_ids"]
+            out = {"ids": ids, 'len': len(ids)}
             return out
     else:
         raise NotImplementedError
@@ -87,14 +90,13 @@ def main(args):
             refinedweb_chunk = load_dataset(path=long_path, split="train", data_files=f"falcon-refinedweb-train-0{i}{j}*-of-05379.arrow", num_proc=args.num_proc).shuffle(seed=i * 10 + j)
             total_rows = refinedweb_chunk.num_rows
             st_rows = 0 # int(0.0 * total_rows) + 1
-            selected_rows = int(0.02 * total_rows) # int(0.5 * total_rows)
+            selected_rows = int(0.04 * total_rows) # int(0.5 * total_rows)
             cur_chunk = refinedweb_chunk.select(range(st_rows, selected_rows)).rename_column("content", "text")
             del refinedweb_chunk
             print("begin to tokenize!")
             # tokenization
             cur_chunk = tokenize(args.tokenizer, args.num_proc, cur_chunk)
             new_dataset.append(cur_chunk)
-
 
     new_dataset = concatenate_datasets(new_dataset)
     # 0.001 0.1
