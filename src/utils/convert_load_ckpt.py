@@ -1,3 +1,4 @@
+import torch
 from ..task.task import LMTask
 from ..model.embedding.embedding import LMEmbedding
 from ..model.head.head import LMHead
@@ -50,8 +51,74 @@ def convert_from_opt(task: LMTask, pretrained_path):
             raise NotImplementedError
 
 
+def make_contiguous(t: torch.Tensor):
+    t = t.contiguous()
+
+
+def convert_from_structuredffn(task: LMTask, pretrained_path):
+    # pretrained_path is sth. like the ckpt_path here.
+    ckpt = torch.load(pretrained_path, map_location="cuda")["model"]
+    task.embedding.wte.weight.data = ckpt["model.wte.weight"]
+    task.head.lm_head.weight.data = ckpt["lm_head.weight"]
+    task.backbone.ln.weight.data = ckpt["model.ln_f.weight"]
+    ntask_layer = len(task.backbone.layers)
+    for i in range(ntask_layer):
+        task.backbone.layers[i].hidden_layer.fc1.weight.data = ckpt[f"model.layers.{i}.mlp.fc1.weight"]
+        task.backbone.layers[i].hidden_layer.fc2.weight.data = ckpt[f"model.layers.{i}.mlp.fc2.weight"]
+        task.backbone.layers[i].hidden_layer.ln.weight.data = ckpt[f"model.layers.{i}.ln2.weight"]
+        d_model = task.backbone.d_model
+        q, k, v = torch.split(ckpt[f"model.layers.{i}.qkv_linear.weight"], [d_model, d_model, d_model], dim=0)
+        qb, kb, vb = torch.split(ckpt[f"model.layers.{i}.qkv_linear.bias"], [d_model, d_model, d_model], dim=0)
+        o = ckpt[f"model.layers.{i}.o_linear.weight"]
+        ob = ckpt[f"model.layers.{i}.o_linear.bias"]
+        ln = ckpt[f"model.layers.{i}.ln1.weight"]
+        lnb = ckpt[f"model.layers.{i}.ln1.bias"]
+        if isinstance(task.backbone.layers[i].seq_layer, HybridPscanC2):
+            d_model = task.backbone.layers[i].seq_layer.d_model
+            d_head = task.backbone.layers[i].seq_layer.d_head_v
+            task.backbone.layers[i].seq_layer.in_proj.weight.data[d_model: 2 * d_model] = v
+            task.backbone.layers[i].seq_layer.out_proj.weight.data = o
+            task.backbone.layers[i].seq_layer.qk_proj.weight.data[:d_head] = q[:d_head]
+            task.backbone.layers[i].seq_layer.qk_proj.weight.data[d_head:] = k[:d_head]
+            task.backbone.layers[i].seq_layer.input_norm.weight.data = ln
+            make_contiguous(task.backbone.layers[i].seq_layer.in_proj.weight.data)
+            make_contiguous(task.backbone.layers[i].seq_layer.qk_proj.weight.data)
+
+        elif isinstance(task.backbone.layers[i].seq_layer, Attention):
+            d_model = task.backbone.layers[i].seq_layer.d_model
+            task.backbone.layers[i].seq_layer.in_proj.weight.data[:d_model] = v
+            task.backbone.layers[i].seq_layer.in_proj.bias.data[:d_model] = vb
+            task.backbone.layers[i].seq_layer.in_proj.weight.data[d_model: 2 * d_model] = q
+            task.backbone.layers[i].seq_layer.in_proj.bias.data[d_model: 2 * d_model] = qb
+            task.backbone.layers[i].seq_layer.in_proj.weight.data[2 * d_model:] = k
+            task.backbone.layers[i].seq_layer.in_proj.bias.data[2 * d_model:] = kb
+            task.backbone.layers[i].seq_layer.input_norm.weight.data = ln
+            task.backbone.layers[i].seq_layer.input_norm.bias.data = lnb
+            task.backbone.layers[i].seq_layer.out_proj.weight.data = o
+            task.backbone.layers[i].seq_layer.out_proj.bias.data = ob
+
+            task.backbone.layers[i].hidden_layer.fc1.bias.data = ckpt[f"model.layers.{i}.mlp.fc1.bias"]
+            task.backbone.layers[i].hidden_layer.fc2.bias.data = ckpt[f"model.layers.{i}.mlp.fc2.bias"]
+            task.backbone.layers[i].hidden_layer.ln.bias.data = ckpt[f"model.layers.{i}.ln2.bias"]
+            make_contiguous(task.backbone.layers[i].seq_layer.in_proj.weight.data)
+            make_contiguous(task.backbone.layers[i].seq_layer.in_proj.bias.data)
+
+        elif isinstance(task.backbone.layers[i].seq_layer, RNNPscan):
+            d_model = task.backbone.layers[i].seq_layer.d_model
+            task.backbone.layers[i].seq_layer.input_norm.weight.data = ln
+            task.backbone.layers[i].seq_layer.out_proj.weight.data = o
+            task.backbone.layers[i].seq_layer.in_proj.weight.data[d_model: 2 * d_model] = v
+            make_contiguous(task.backbone.layers[i].seq_layer.in_proj.weight.data)
+        else:
+            raise NotImplementedError
+
+
 def convert(task, pretrained_path):
     if not isinstance(task, LMTask):
         raise NotImplementedError
     if "opt" in pretrained_path:
         convert_from_opt(task, pretrained_path)
+    elif "structuredffn" in pretrained_path.lower():
+        convert_from_structuredffn(task, pretrained_path)
+    else:
+        raise NotImplementedError

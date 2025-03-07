@@ -157,7 +157,7 @@ class Trainer:
         if self.config.optim.lr_scheduler._name_ == "cosine":
             self.config.optim.lr_scheduler.T_max = self.max_step
 
-        self.lr_scheduler = util_config.instantiate(lr_scheduler_registry, self.config.optim.lr_scheduler, optimizer=self.optimizer)
+        self.lr_scheduler = util_config.instantiate(lr_scheduler_registry, self.config.optim.lr_scheduler, optimizer=self.optimizer) if self.max_step != 0 else None
         self.gradient_clipping = getattr(self.config.trainer, "gradient_clipping", False)
 
     def print_info(self, type="init"):
