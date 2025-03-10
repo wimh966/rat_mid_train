@@ -148,9 +148,7 @@ class Trainer:
             convert_load_ckpt.convert(self.task, self.config.trainer.pretrained_path)
         self.task = self.task.to(self.device).to(torch.float32)
 
-    def build_optimizers(
-        self,
-    ):
+    def build_optimizers(self,):
         # Normal parameters
         all_params = list(self.task.parameters())
         self.optimizer = util_config.instantiate(optimizer_registry, self.config.optim.optimizer, all_params)

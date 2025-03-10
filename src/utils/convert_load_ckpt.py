@@ -113,6 +113,11 @@ def convert_from_structuredffn(task: LMTask, pretrained_path):
             raise NotImplementedError
 
 
+def convert_from_sequence_models(task: LMTask, pretrained_path):
+    ckpt = torch.load(pretrained_path, map_location="cuda")
+    task.load_state_dict(ckpt["task"])
+
+
 def convert(task, pretrained_path):
     if not isinstance(task, LMTask):
         raise NotImplementedError
@@ -120,5 +125,7 @@ def convert(task, pretrained_path):
         convert_from_opt(task, pretrained_path)
     elif "structuredffn" in pretrained_path.lower():
         convert_from_structuredffn(task, pretrained_path)
+    elif "sequence_models" in pretrained_path:
+        convert_from_sequence_models(task, pretrained_path)
     else:
         raise NotImplementedError
