@@ -126,8 +126,9 @@ class Trainer:
         self.is_save_checkpoint = getattr(self.config.trainer, "save_checkpoint", False)
         self.is_load_checkpoint = getattr(self.config.trainer, "load_checkpoint", False)
         self.save_interval = int(self.max_step * getattr(self.config.trainer, "save_interval", 0.1))
-        long_name = task_registry.get(self.config.task._name_).get_ckpt_name(self.config.task, self.config.model)  # task+embedding+backbone+head
-        self.save_dir = os.path.join(self.config.trainer.save_dir, long_name, str(self.config.optim.optimizer.lr).replace(".", "x"))
+        task_long_name = task_registry.get(self.config.task._name_).get_ckpt_name(self.config.task, self.config.model)
+        data_long_name = self.config.data._name_ + str(self.config.data.seq_len)
+        self.save_dir = os.path.join(self.config.trainer.save_dir, data_long_name + "-" + task_long_name, str(self.config.optim.optimizer.lr).replace(".", "x"))
         print("plan to save or load checkpoint in {} for each {} step".format(self.save_dir, self.save_interval))
         if not os.path.exists(self.save_dir) and self.is_save_checkpoint:
             os.makedirs(self.save_dir)
