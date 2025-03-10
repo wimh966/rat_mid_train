@@ -12,3 +12,4 @@ from .la_c3 import HybridLinearC3
 from .la_c3_double import HybridLinearC3Double
 from .la_c3_combine import HybridLinearC3Combine
 from .pscan_rank import HybridPscanLowRank
+from .pscan_re_c2 import HybridPscanReC2
