@@ -138,10 +138,6 @@ class HybridPscanC2(Base):
     def get_ckpt_name(model_config):
         return (
             model_config._name_
-            + "d"
-            + f"{model_config.d_model}"
-            + "a"
-            + f"{model_config.num_head}"
-            + "outgating"
-            + f"{model_config.out_gating}"
+            + "c"
+            + f"{model_config.chunk_size}"
         )

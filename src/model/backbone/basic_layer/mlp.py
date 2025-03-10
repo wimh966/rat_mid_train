@@ -58,10 +58,4 @@ class FFN(Base):  # two layers + ln + residual connection
 
     @staticmethod
     def get_ckpt_name(model_config):
-        return (
-            model_config._name_
-            + "f"
-            + f"{model_config.d_ffn}"
-            + "act_fn"
-            + f"{model_config.act_fn}"
-        )
+        return model_config._name_

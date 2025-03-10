@@ -114,14 +114,4 @@ class Attention(Base):
 
     @staticmethod
     def get_ckpt_name(model_config):
-        return (
-            model_config._name_
-            + "d"
-            + f"{model_config.d_model}"
-            + "s"
-            + f"{model_config.num_head}"
-            + "conv"
-            + f"{model_config.conv}"
-            + "outgating"
-            + f"{model_config.out_gating}"
-        )
+        return model_config._name_
