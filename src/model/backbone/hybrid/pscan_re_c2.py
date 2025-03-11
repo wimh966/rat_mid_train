@@ -92,8 +92,9 @@ class HybridPscanReC2(Base):
 
     def prepare_input(self, hidden_states, num_chunk) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         hidden_states = rearrange(hidden_states, "b (c l) p -> b c l p", c=num_chunk)
-        hidden_end = F.pad(hidden_states[:, :, -1:], (0, 0, 0, 0, 1, -1, 0, 0)).repeat(1, 1, self.chunk_size, 1) # (b c l p) 
-        g = torch.sigmoid(self.gate_proj(torch.cat([hidden_states[..., :self.d_model // 2], hidden_end[..., self.d_model // 2:]], dim=-1)) + self.gate_bias)
+        # hidden_end = F.pad(hidden_states[:, :, -1:], (0, 0, 0, 0, 1, -1, 0, 0)).repeat(1, 1, self.chunk_size, 1) # (b c l p) 
+        g = torch.sigmoid(self.gate_proj(hidden_states) + self.gate_bias)
+        # g = torch.sigmoid(self.gate_proj(torch.cat([hidden_states[..., :self.d_model // 2], hidden_end[..., self.d_model // 2:]], dim=-1)) + self.gate_bias)
         q, k, v = torch.split(self.qkv_proj(hidden_states), [self.d_head_v, self.d_v, self.d_v], dim=-1)
         return q, k, self.conv_bias_act_split(v), g
 
