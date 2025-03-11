@@ -90,12 +90,14 @@ class HybridPscanReC2(Base):
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b c) a l h
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
-    def prepare_input(self, hidden_states) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        g = torch.sigmoid(self.gate_proj(hidden_states) + self.gate_bias)
+    def prepare_input(self, hidden_states, num_chunk) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        hidden_states = rearrange(hidden_states, "b (c l) p -> b c l p", c=num_chunk)
+        hidden_end = F.pad(hidden_states[:, :, -1:], (0, 0, 0, 0, 1, -1, 0, 0)).repeat(1, 1, self.chunk_size, 1) # (b c l p) 
+        g = torch.sigmoid(self.gate_proj(torch.cat([hidden_states[..., :self.d_model // 2], hidden_end[..., self.d_model // 2:]], dim=-1)) + self.gate_bias)
         q, k, v = torch.split(self.qkv_proj(hidden_states), [self.d_head_v, self.d_v, self.d_v], dim=-1)
         return q, k, self.conv_bias_act_split(v), g
 
-    def prepare_output(self, out, z=None): # (out: b l p) 
+    def prepare_output(self, out): # (out: b l p) 
         return self.out_proj(out)
 
     def forward(self, hidden_states, return_state=False, **kwargs):
@@ -105,21 +107,20 @@ class HybridPscanReC2(Base):
         num_chunk = seq_len // self.chunk_size
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
-        q, k, v, g = self.prepare_input(hidden_states)
-        q = rearrange(q.unsqueeze(1).repeat(1, self.num_head, 1, 1), "b a (c l) p -> (b c) a l p", c=num_chunk)
-        k = rearrange(k, "b (c l) (a p) -> (b c) a l p", c=num_chunk, a=self.num_head)
-        v = rearrange(v, "b (c l) (a p) -> (b c) a l p", c=num_chunk, a=self.num_head)
-        g = rearrange(g, "b (c l) p -> b c l p", c=num_chunk)
+        q, k, v, g = self.prepare_input(hidden_states, num_chunk)
+        q = rearrange(q, "b c l p -> (b c) l p").unsqueeze(1).repeat(1, self.num_head, 1, 1)
+        k = rearrange(k, "b c l (a p) -> (b c) a l p", a=self.num_head)
+        v = rearrange(v, "b c l (a p) -> (b c) a l p", a=self.num_head)
 
         q, k = self.apply_rope(q, k, **kwargs)
         intra_v = flash_attn_func(q, k, v, causal=True)
         intra_v = rearrange(intra_v, "(b c) a l p -> b c l (a p)", c=num_chunk)
 
         # rnn part
-        intra_v_end = intra_v[:, :, -1].unsqueeze(-1) # (b c p)
+        intra_v_end = intra_v[:, :, -1].unsqueeze(-1) # (b c p 1)
         intra_g_end = g[:, :, -1].unsqueeze(-1)
         inter_v_end = pscan(intra_g_end, ((1.0 - intra_g_end) * intra_v_end)).squeeze(-1) # (b c p)
-        inter_v_end = F.pad(inter_v_end, (0, 0, 1, -1, 0, 0)).unsqueeze(-2) # (b c 1 p) (b c l p)
+        inter_v_end = F.pad(inter_v_end, (0, 0, 1, -1, 0, 0)).unsqueeze(-2) # (b c 1 p)
         inter_v = g * inter_v_end + (1.0 - g) * intra_v
 
         out = rearrange(inter_v, "b c l p -> b (c l) p")
