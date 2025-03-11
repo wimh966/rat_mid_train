@@ -110,11 +110,11 @@ class HybridPscanReC2(Base):
         q, k, v, g = self.prepare_input(hidden_states, num_chunk)
         q = rearrange(q, "b c l p -> (b c) l p").unsqueeze(1).repeat(1, self.num_head, 1, 1)
         k = rearrange(k, "b c l (a p) -> (b c) a l p", a=self.num_head)
-        v = rearrange(v, "b c l (a p) -> (b c) a l p", a=self.num_head)
+        v = rearrange(v, "b c l (a p) -> (b c) l a p", a=self.num_head)
 
         q, k = self.apply_rope(q, k, **kwargs)
-        intra_v = flash_attn_func(q, k, v, causal=True)
-        intra_v = rearrange(intra_v, "(b c) a l p -> b c l (a p)", c=num_chunk)
+        intra_v = flash_attn_func(q.transpose(-2, -3), k.transpose(-2, -3), v, causal=True)
+        intra_v = rearrange(intra_v, "(b c) l a p -> b c l (a p)", c=num_chunk)
 
         # rnn part
         intra_v_end = intra_v[:, :, -1].unsqueeze(-1) # (b c p 1)
