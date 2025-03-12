@@ -112,11 +112,12 @@ class HybridPscanReC2(Base):
         q = rearrange(q, "b c l p -> (b c) l p").unsqueeze(1).repeat(1, self.num_head, 1, 1)
         k = rearrange(k, "b c l (a p) -> (b c) a l p", a=self.num_head)
         v = rearrange(v, "b c l (a p) -> (b c) l a p", a=self.num_head)
-
-        q, k = self.apply_rope(q, k, **kwargs)
-        intra_v = flash_attn_func(q.transpose(-2, -3), k.transpose(-2, -3), v, causal=True)
+        if self.chunk_size != 1:
+            q, k = self.apply_rope(q, k, **kwargs)
+            intra_v = flash_attn_func(q.transpose(-2, -3), k.transpose(-2, -3), v, causal=True)
+        else:
+            intra_v = v
         intra_v = rearrange(intra_v, "(b c) l a p -> b c l (a p)", c=num_chunk)
-
         # rnn part
         intra_v_end = intra_v[:, :, -1].unsqueeze(-1) # (b c p 1)
         intra_g_end = g[:, :, -1].unsqueeze(-1)
