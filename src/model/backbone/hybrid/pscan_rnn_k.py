@@ -13,8 +13,8 @@ from ...op import pscan
 # RNN-based parameter distributed
 
 
-@layer_registry.register("hybrid_pscan_c2")
-class HybridPscanC2(Base):
+@layer_registry.register("hybrid_pscan_rnn_k")
+class HybridPscanRNNK(Base):
 
     def __init__(
         self,
@@ -42,19 +42,17 @@ class HybridPscanC2(Base):
         self.num_head = num_head
         assert self.d_model % self.num_head == 0
         assert bias is False
-        assert out_gating is True
+        assert out_gating is False
         assert extra_norm is False
+        assert conv is False
 
         self.d_head_v = self.d_v // self.num_head
         self.d_conv = d_conv
         self.conv = conv
-        self.out_gating = out_gating
         self.chunk_size = chunk_size
         self.rope = rope
 
-        zxg_proj = 3 * self.d_v # z, x, one gating
-        self.in_proj = nn.Linear(d_model, zxg_proj, bias=bias, **factory_kwargs)
-        self.qk_proj = nn.Linear(d_model, 2 * self.d_head_v, **factory_kwargs)
+        self.in_proj = nn.Linear(d_model, 3 * self.d_v + self.d_head_v, bias=bias, **factory_kwargs)
         if self.conv:
             self.conv_weight = nn.Parameter(torch.empty(self.d_v, self.d_conv, **factory_kwargs))
         self.gate_bias = nn.Parameter(torch.empty(self.d_v, **factory_kwargs))
@@ -81,21 +79,15 @@ class HybridPscanC2(Base):
 
     def apply_rope(self, q, k, **kwargs):
         cos, sin = kwargs.get("rotary_pos_emb", None)
-        cos = cos[:, :, :self.chunk_size].unsqueeze(2)
-        sin = sin[:, :, :self.chunk_size].unsqueeze(2)
-        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b a c l h)
+        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[:, :, :self.chunk_size], sin[:, :, :self.chunk_size]) # (b a c l h)
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
-    def prepare_input(self, hidden_states, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        zxg = self.in_proj(hidden_states)
-        z, x, g = torch.sigmoid(zxg[..., :self.d_v]), self.conv_bias_act_split(zxg[..., self.d_v: 2 * self.d_v]), torch.sigmoid(zxg[..., 2 * self.d_v:] + self.gate_bias)
-        qk = self.qk_proj(hidden_states)
-        q = (qk[..., :self.d_head_v]).unsqueeze(1)
-        k = (qk[..., self.d_head_v:]).unsqueeze(1)
-        return z, x, g, q, k
+    def prepare_input(self, hidden_states,) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        xgkq = self.in_proj(hidden_states)
+        x, g, k, q = torch.split(xgkq, [self.d_v, self.d_v, self.d_v, self.d_head_v], dim=-1)
+        return self.conv_bias_act_split(x), torch.sigmoid(g), k, q
 
-    def prepare_output(self, out, z=None): # (out: b l p) 
-        out = z * out
+    def prepare_output(self, out): # (out: b l p) 
         return self.out_proj(out)
 
     def forward(self, hidden_states, return_state=False, **kwargs):
@@ -105,13 +97,13 @@ class HybridPscanC2(Base):
         num_chunk = seq_len // self.chunk_size
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
-        z, x, g, q, k = self.prepare_input(hidden_states, **kwargs)
-        q = rearrange(q, "b a (c l) p -> b a c l p", c=num_chunk)
-        k = rearrange(k, "b a (c l) p -> b a c l p", c=num_chunk)
-        q, k = self.apply_rope(q, k, **kwargs)
-        # q = q * (self.d_head_v ** -0.5)
-        k = rearrange(k, "b a c l p -> (b c) l (a p)", c=num_chunk).repeat(1, 1, self.num_head)
-        g, x = [rearrange(m, "b (c l) ... -> (b c) l ...", c=num_chunk) for m in (g, x )]
+        hidden_states = rearrange(hidden_states, 'b (c l) p -> (b c) l p', c=num_chunk)
+        x, g, k, q = self.prepare_input(hidden_states)
+        k = rearrange(k, "b l (a p) -> b a l p", a=self.num_head)
+        q, k = self.apply_rope(q.unsqueeze(1), k, **kwargs)
+        q = (q * self.d_head_v ** -0.5)
+        q = rearrange(q, "(b c) a l p -> b a c l p", c=num_chunk)
+        k = rearrange(k, "b a l p -> b l (a p)")
         g = g.repeat(1, 1, 2)
         intra_xk = pscan(g.unsqueeze(-1), ((1.0 - g) * torch.cat([x, k], dim=-1)).unsqueeze(-1)).squeeze(-1)
         intra_xk = rearrange(intra_xk, "(b c) l (a p) -> b a c l p", c=num_chunk, a=2*self.num_head)
@@ -124,7 +116,7 @@ class HybridPscanC2(Base):
         inter_out = torch.einsum("baclz, bazp -> baclp", attn_score[..., :-1], intra_x[..., -1, :])
         out = inter_out + attn_score[..., -1:] * intra_x # b a c l p
         out = rearrange(out, "b a c l p -> b (c l) (a p)")
-        final_out = self.prepare_output(out, z) + block_shortcut
+        final_out = self.prepare_output(out) + block_shortcut
         return final_out, None
 
     def nflops(self, bs, seq_len):

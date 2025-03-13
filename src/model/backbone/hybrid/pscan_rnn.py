@@ -3,24 +3,18 @@ import torch
 import torch.nn as nn
 from typing import Tuple
 import torch.nn.functional as F
-from einops import rearrange
+from einops import rearrange, repeat
 from ....utils.registry import layer_registry, init_registry, activation_registry, norm_registry
 from ....utils import config as util_config
 from ...base import Base
-from ..util import apply_rotary_pos_emb, Expand
+from ..util import apply_rotary_pos_emb
 from ...op import pscan
-# no k gating, just k last. no out gating. q,k=0.5, shared gating or no?
-# 56. (very bad results. may because of the lack of rope? 
-# no gating and just k last here) Or might be caused by the bad conv?
-# change k to the full, change q to minimal. remove gating. doesn't work
-# I guess it's because of the kgating
-# now: xg expand_module, shared together with kg, and then q shared across heads
-# it seems that expand (let's say shared k and v will largely affect the performance.)
-# Anyway, don't share anything about K and V!
+# shared fgating, small q and k, out gating, x, out_proj
+# RNN-based parameter distributed
 
 
-@layer_registry.register("hybrid_pscan_c4")
-class HybridPscanC4(Base):
+@layer_registry.register("hybrid_pscan_rnn")
+class HybridPscanRNN(Base):
 
     def __init__(
         self,
@@ -50,76 +44,77 @@ class HybridPscanC4(Base):
         assert bias is False
         assert out_gating is True
         assert extra_norm is False
+        assert conv is False
 
         self.d_head_v = self.d_v // self.num_head
         self.d_conv = d_conv
         self.conv = conv
         self.out_gating = out_gating
         self.chunk_size = chunk_size
+        self.rope = rope
 
-        zxgq_proj = 3 * self.d_v + self.d_head_v # z, x, one gating
-        self.in_proj = nn.Linear(d_model, zxgq_proj, bias=bias, **factory_kwargs)
+        zxg_proj = 3 * self.d_v # z, x, one gating
+        self.in_proj = nn.Linear(d_model, zxg_proj, bias=bias, **factory_kwargs)
+        self.qk_proj = nn.Linear(d_model, 2 * self.d_head_v, **factory_kwargs)
         if self.conv:
             self.conv_weight = nn.Parameter(torch.empty(self.d_v, self.d_conv, **factory_kwargs))
-        self.gate_bias = nn.Parameter(torch.empty(2 * self.d_v, **factory_kwargs))
+        self.gate_bias = nn.Parameter(torch.empty(self.d_v, **factory_kwargs))
         self.act_fn = activation_registry[act_fn]
         self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
         self.extra_norm = norm_registry["rmsnorm"](self.d_v, **factory_kwargs) if extra_norm else None
         self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
-        self.expand_xg = Expand(2 * self.d_v, 2, bias=bias, shared=False)
         self.init = init
         self.conv_init = conv_init
-        self.rope = rope
 
     def init_weights(self, init_config):
         super().init_weights(init_config)
         if self.conv:
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-            init_func(self.conv_weight, None)
+            init_func(self.conv_weight)
         if self.chunk_size != 1:
             torch.nn.init.uniform_(self.gate_bias, 1, self.chunk_size - 1)
             self.gate_bias.data = torch.log(self.gate_bias.data)
 
     def conv_bias_act_split(self, x):
         if self.conv:
-            x = causal_conv1d_fn(x.transpose(-1, -2), self.conv_weight).transpose(-1, -2)
-            return self.act_fn(x)
+            x = causal_conv1d_fn(x.transpose(-1, -2), self.conv_weight, activation="silu").transpose(-1, -2)
         return x
-
-    def prepare_input(self, hidden_states, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
-        zxgq = self.in_proj(hidden_states)
-        z, xg, q = torch.split(zxgq, [self.d_v, 2 * self.d_v, self.d_head_v], dim=-1)
-        xg = self.expand_xg(xg)
-        x, g_x, k, g_k = xg[..., :self.d_v, 0], xg[..., self.d_v:, 0], xg[..., :self.d_v, 1], xg[..., self.d_v:, 1] 
-        x = self.conv_bias_act_split(x)
-        q = q.unsqueeze(1)
-        k = rearrange(k, "b l (a p) -> b a l p", a=self.num_head)
-        if self.rope:
-            q, k = self.apply_rope(q, k, **kwargs)
-        return torch.sigmoid(z), x, torch.sigmoid(torch.cat([g_x, g_k], dim=-1) + self.gate_bias), q, k
-
-    def prepare_output(self, out, z=None): # (out: b l p) 
-        out = z * out if self.out_gating else out
-        return self.out_proj(out)
 
     def apply_rope(self, q, k, **kwargs):
         cos, sin = kwargs.get("rotary_pos_emb", None)
-        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b a l h)
+        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[:, :, :self.chunk_size], sin[:, :, :self.chunk_size]) # (b a c l h)
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
+
+    def prepare_input(self, hidden_states, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+        zxg = self.in_proj(hidden_states)
+        z, x, g = torch.sigmoid(zxg[..., :self.d_v]), self.conv_bias_act_split(zxg[..., self.d_v: 2 * self.d_v]), torch.sigmoid(zxg[..., 2 * self.d_v:] + self.gate_bias)
+        qk = self.qk_proj(hidden_states)
+        q = (qk[..., :self.d_head_v]).unsqueeze(1)
+        k = (qk[..., self.d_head_v:]).unsqueeze(1)
+        return z, x, g, q, k
+
+    def prepare_output(self, out, z=None): # (out: b l p) 
+        out = z * out
+        return self.out_proj(out)
 
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
-        shortcut = hidden_states
-        num_chunk = hidden_states.shape[-2] // self.chunk_size
+        seq_len = hidden_states.shape[-2]
+        assert seq_len % self.chunk_size == 0
+        num_chunk = seq_len // self.chunk_size
+        block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
+        hidden_states = rearrange(hidden_states, 'b (c l) p -> (b c) l p', c=num_chunk)
         z, x, g, q, k = self.prepare_input(hidden_states, **kwargs)
-        g, x = [rearrange(m, "b (c l) ... -> (b c) l ...", c=num_chunk) for m in (g, x)]
-        q = rearrange(q * (self.d_head_v ** -0.5), "b a (c l) p -> b a c l p", c=num_chunk)
-        k = rearrange(k, "b a (c l) p -> (b c) l (a p)", c=num_chunk)
+        q, k = self.apply_rope(q, k, **kwargs)
+        q = (q * self.d_head_v ** -0.5)
+        z = rearrange(z, "(b c) l p -> b (c l) p", c=num_chunk)
+        q = rearrange(q, "(b c) a l p -> b a c l p", c=num_chunk)
+        k = rearrange(k, "b a l p -> b l (a p)").repeat(1, 1, self.num_head)
+        g = g.repeat(1, 1, 2)
         intra_xk = pscan(g.unsqueeze(-1), ((1.0 - g) * torch.cat([x, k], dim=-1)).unsqueeze(-1)).squeeze(-1)
-        intra_xk = rearrange(intra_xk, "(b c) l (a p) -> b a c l p", c=num_chunk, a=2 * self.num_head)
-        intra_x = intra_xk[:, :self.num_head]
-        intra_k = intra_xk[:, self.num_head:]
+        intra_xk = rearrange(intra_xk, "(b c) l (a p) -> b a c l p", c=num_chunk, a=2*self.num_head)
+        intra_x, intra_k = intra_xk[:, :self.num_head], intra_xk[:, self.num_head:]
 
         intra_qk = torch.einsum("baclh,baclh->bacl", q, intra_k)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
@@ -128,7 +123,7 @@ class HybridPscanC4(Base):
         inter_out = torch.einsum("baclz, bazp -> baclp", attn_score[..., :-1], intra_x[..., -1, :])
         out = inter_out + attn_score[..., -1:] * intra_x # b a c l p
         out = rearrange(out, "b a c l p -> b (c l) (a p)")
-        final_out = self.prepare_output(out, z) + shortcut
+        final_out = self.prepare_output(out, z) + block_shortcut
         return final_out, None
 
     def nflops(self, bs, seq_len):
@@ -142,10 +137,6 @@ class HybridPscanC4(Base):
     def get_ckpt_name(model_config):
         return (
             model_config._name_
-            + "d"
-            + f"{model_config.d_model}"
-            + "conv"
-            + f"{model_config.conv}"
-            + "outgating"
-            + f"{model_config.out_gating}"
+            + "c"
+            + f"{model_config.chunk_size}"
         )

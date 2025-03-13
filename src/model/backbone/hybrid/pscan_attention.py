@@ -15,8 +15,8 @@ from ...op import pscan
 # RNN-based parameter distributed
 
 
-@layer_registry.register("hybrid_pscan_re_c2")
-class HybridPscanReC2(Base):
+@layer_registry.register("hybrid_pscan_attention")
+class HybridPscanAttention(Base):
 
     def __init__(
         self,
