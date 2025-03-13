@@ -39,7 +39,7 @@ class OffsetScale(nn.Module):
         self.expand_head = expand_head
         self.gamma = nn.Parameter(torch.ones(expand_head, dim))
         self.beta = nn.Parameter(torch.zeros(expand_head, dim))
-        nn.init.normal_(self.gamma, std=0.02)
+        # nn.init.normal_(self.gamma, std=0.02)
 
     def __repr__(self):
         return f"{self.__class__.__name__}(dim={self.dim}, expand_head={self.expand_head}, gamma={self.gamma.shape}, beta={self.beta.shape})"

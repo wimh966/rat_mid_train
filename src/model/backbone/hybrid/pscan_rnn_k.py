@@ -85,7 +85,7 @@ class HybridPscanRNNK(Base):
     def prepare_input(self, hidden_states,) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         xgkq = self.in_proj(hidden_states)
         x, g, k, q = torch.split(xgkq, [self.d_v, self.d_v, self.d_v, self.d_head_v], dim=-1)
-        return self.conv_bias_act_split(x), torch.sigmoid(g), k, q
+        return self.conv_bias_act_split(x), torch.sigmoid(g + self.gate_bias), k, q
 
     def prepare_output(self, out): # (out: b l p) 
         return self.out_proj(out)
