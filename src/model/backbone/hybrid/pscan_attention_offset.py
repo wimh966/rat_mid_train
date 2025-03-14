@@ -58,7 +58,7 @@ class HybridPscanAttentionOffset(Base):
 
         zxg_proj = 3 * self.d_v # z, x, one gating
         self.in_proj = nn.Linear(d_model, zxg_proj, bias=bias, **factory_kwargs)
-        self.qk_proj = nn.Linear(d_model, 2 * self.d_head_v, **factory_kwargs)
+        self.qk_proj = nn.Linear(d_model, 2 * self.d_head_v, bias=bias, **factory_kwargs)
         self.gate_bias = nn.Parameter(torch.empty(self.d_v, **factory_kwargs))
         self.offset_q = OffsetScale(self.d_head_v, self.num_head)
         self.offset_k = OffsetScale(self.d_head_v, self.num_head)

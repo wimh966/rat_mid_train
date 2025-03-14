@@ -108,6 +108,7 @@ class HybridPscanRNNRope(Base):
         hidden_states = self.input_norm(hidden_states)
         hidden_states = rearrange(hidden_states, 'b (c l) p -> b c l p', c=num_chunk)
         z, x, g, q, k = self.prepare_input(hidden_states, num_chunk, **kwargs)
+        q = q * self.d_head_v ** -0.5
         z = rearrange(z, "b c l p -> b (c l) p")
         k = rearrange(k, "b a c l p -> (b c) l (a p)").repeat(1, 1, self.num_head // self.num_head_k)
         g = rearrange(g, "b c l p -> (b c) l p").repeat(1, 1, 2)

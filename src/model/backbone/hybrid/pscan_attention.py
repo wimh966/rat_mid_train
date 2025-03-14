@@ -58,7 +58,7 @@ class HybridPscanAttention(Base):
         self.rope = rope
 
         self.gate_proj = nn.Linear(d_model, self.d_v, bias=bias, **factory_kwargs)
-        self.qkv_proj = nn.Linear(d_model, 2 * self.d_v + self.d_head_v, **factory_kwargs)
+        self.qkv_proj = nn.Linear(d_model, 2 * self.d_v + self.d_head_v, bias=bias, **factory_kwargs)
         self.gate_bias = nn.Parameter(torch.empty(self.d_v, **factory_kwargs))
         if self.conv:
             self.conv_weight = nn.Parameter(torch.empty(self.d_v, self.d_conv, **factory_kwargs))
