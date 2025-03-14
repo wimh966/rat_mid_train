@@ -73,18 +73,14 @@ class Attention(Base):
 
     def apply_rope(self, q, k, **kwargs):
         cos, sin= kwargs.get("rotary_pos_emb", None)
-        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b a l h)
+        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[None, :, None, :], sin[None, :, None, :]) # (b a l h)
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
     def prepare_input(self, hidden_states, **kwargs):
         zxqk = self.in_proj(hidden_states)
         z, x, q, k = torch.split(zxqk, [self.d_v if self.out_gating else 0, self.d_v, self.d_qk, self.d_qk], dim=-1)
-        x = rearrange(x, "b l (a h) -> b l a h", a=self.num_head)
-        k = rearrange(k, "b l (a h) -> b a l h", a=self.num_head_qk)
-        q = rearrange(q, "b l (a h) -> b a l h", a=self.num_head_qk)
+        x, k, q = [rearrange(m, "b l (a h) -> b l a h", a=head) for m, head in zip((x, k, q), (self.num_head, self.num_head_qk, self.num_head_qk))]
         q, k = self.apply_rope(q, k, **kwargs)
-        k = k.transpose(-2, -3)
-        q = q.transpose(-2, -3)
         return z, x, q, k
 
     def prepare_output(self, out, z=None): # (out: b a l p) 

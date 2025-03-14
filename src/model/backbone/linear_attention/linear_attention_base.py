@@ -77,7 +77,7 @@ class LinearAttentionBase(Base):
 
     def apply_rope(self, q, k, **kwargs):
         cos, sin= kwargs.get("rotary_pos_emb", None)
-        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin) # (b a l h)
+        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[None, None, :, :], sin[None, None, :, :]) # (b a l h)
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
     def conv_bias_act_split(self, xBC):

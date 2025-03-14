@@ -4,3 +4,7 @@ from .pscan_attention_offset import HybridPscanAttentionOffset
 from .pscan_rnn_k import HybridPscanRNNK
 from .pscan_rnn_rope import HybridPscanRNNRope
 from .pscan_attention_gate import HybridPscanAttentionGate
+from .pscan_rnn_full import HybridPscanRNNFull
+from .pscan_rnn_no import HybridPscanRNNNo
+from .pscan_rnn_half import HybridPscanRNNHalf
+from .pscan_attention_full import HybridPscanAttentionFull
