@@ -121,6 +121,8 @@ class HybridPscanRNNHalf(Base):
     def get_ckpt_name(model_config):
         return (
             model_config._name_
-            + "c"
+            + "l"
             + f"{model_config.chunk_size}"
+            + "r"
+            + f"{model_config.rope}"
         )
