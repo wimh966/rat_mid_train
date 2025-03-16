@@ -2,3 +2,5 @@ from .pscan_rnn_full import HybridPscanRNNFull
 from .pscan_rnn_no import HybridPscanRNNNo
 from .pscan_rnn_half import HybridPscanRNNHalf
 from .pscan_attention_full import HybridPscanAttentionFull
+from .pscan_attention_half import HybridPscanAttentionHalf
+from .pscan_attention_no import HybridPscanAttentionNo
