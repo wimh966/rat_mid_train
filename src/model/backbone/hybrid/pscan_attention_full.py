@@ -86,7 +86,6 @@ class HybridPscanAttentionFull(Base):
         hidden_states = self.input_norm(hidden_states)
         hidden_states = rearrange(hidden_states, 'b (c l) p -> b c l p', c=num_chunk)
         z, x, g, q, k = self.prepare_input(hidden_states, num_chunk, **kwargs)
-        q = (q * self.d_head ** -0.5)
         z = rearrange(z, "b c l p -> b (c l) p")
         q, k = [rearrange(m, "b c l a p -> (b c) l a p") for m in (q, k)]
         x = rearrange(x, "b c l (a p) -> (b c) l a p", a=self.num_head)
