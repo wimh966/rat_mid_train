@@ -58,7 +58,7 @@ class HybridPscanAttentionFull(Base):
     def apply_rope(self, q, k, num_chunk, **kwargs):
         cos, sin = kwargs.get("rotary_pos_emb", None) # (b c l a p)
         if self.rope:
-            cos, sin = cos[:self.chunk_size][None, None, :, None, :], sin[:self.chunk_size][None, None, :, None :]
+            cos, sin = cos[:self.chunk_size][None, None, :, None, :], sin[:self.chunk_size][None, None, :, None, :]
         else:
             cos, sin = cos.reshape(num_chunk, self.chunk_size, self.d_head)[None, ..., None, :], sin.reshape(num_chunk, self.chunk_size, self.d_head)[None, ..., None, :]
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin)
