@@ -114,8 +114,8 @@ class LMEmbedding(Base):
         hidden_states = self.drop(hidden_states)
         if self.pos_emb._name_ == "rope":  # designed for attention
             rotary_pos_emb = self.wpe(seq_end, hidden_states.device, hidden_states.dtype)
-            cos = rotary_pos_emb[0][..., seq_start: seq_end, :]
-            sin = rotary_pos_emb[1][..., seq_start: seq_end, :]
+            cos = rotary_pos_emb[0][seq_start: seq_end, :]
+            sin = rotary_pos_emb[1][seq_start: seq_end, :]
             return hidden_states, {"rotary_pos_emb": (cos, sin)}
 
         else:
