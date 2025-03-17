@@ -4,7 +4,3 @@ seq_len: ${data.seq_len}
 d_model: ${model.backbone.d_model}
 dropout: ${model.backbone.dropout}
 init: ${model.backbone.init}
-pos_emb:
-  _name_: rope
-  k_channel: ${oc.select:model.backbone.seq_cell.k_channel,null}
-  base: 10000

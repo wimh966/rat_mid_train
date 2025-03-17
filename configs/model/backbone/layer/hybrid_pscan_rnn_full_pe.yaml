@@ -1,0 +1,10 @@
+_name_: hybrid_pscan_rnn_full_pe
+d_model: ${model.backbone.d_model}
+d_head: 64
+num_head: ${eval:${.d_model} // ${.d_head}}
+k_channel: ${.d_head}
+bias: ${model.backbone.bias}
+ngroups: 2
+rope: true
+init: ${model.backbone.init}
+chunk_size: 64

@@ -33,6 +33,7 @@ class Registry(dict):
 
 head_registry = Registry()
 embedding_registry = Registry()
+pe_registry = Registry()
 backbone_registry = Registry()
 layer_registry = Registry()
 init_registry = Registry()
@@ -64,5 +65,6 @@ def get_all_registries():
         norm_registry,
         data_registry,
         optimizer_registry,
-        lr_scheduler_registry
+        lr_scheduler_registry,
+        pe_registry,
     ]
