@@ -78,11 +78,11 @@ class HybridPscanAttentionHalfPE(Base):
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
         hidden_states = rearrange(hidden_states, 'b (c l) p -> (b c) l p', c=num_chunk)
-        z, x, g, q, k = self.prepare_input(hidden_states, num_chunk, **kwargs)
+        z, x, g, q, k = self.prepare_input(hidden_states)
         z = rearrange(z, "(b c) l p -> b (c l) p", c=num_chunk)
         g = rearrange(g, "(b c) l p -> b c l p", c=num_chunk)
         q = q.repeat(1, 1, self.num_head // self.ngroups)
-        q, k, x = [m.reshape(-1, -1, self.num_head, self.d_head) for m in (q, k, x)]
+        q, k, x = [m.reshape(-1, self.chunk_size, self.num_head, self.d_head) for m in (q, k, x)]
         # efficiency problem when chunk_size == 1
         intra_x = flash_attn_func(q, k, x, causal=True) if self.chunk_size != 1 else x
         intra_x = rearrange(intra_x, "(b c) l a p -> b c l (a p)", c=num_chunk)
