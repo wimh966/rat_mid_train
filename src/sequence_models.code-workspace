@@ -1,33 +1,47 @@
 {
 	"folders": [
 		{
+			"name": "sequence_models",
 			"path": ".."
 		},
 		{
+			"name": "sequence_models_fig",
+			"path": "../../sequence_models_fig"
+		},
+		{
+			"name": "s4",
 			"path": "../../s4"
 		},
 		{
+			"name": "StructuredFFN",
 			"path": "../../../StructuredFFN"
 		},
 		{
+			"name": "lm-evaluation-harness-new",
 			"path": "../../../lm-evaluation-harness-new"
 		},
 		{
+			"name": "mamba",
 			"path": "../../mamba"
 		},
 		{
+			"name": "painting",
 			"path": "../../../utils/painting"
 		},
 		{
+			"name": "mamba_draw",
 			"path": "../../mamba_draw"
 		},
 		{
+			"name": "mamba-recall",
 			"path": "../../mamba-recall"
 		},
 		{
+			"name": "mad-lab",
 			"path": "../../mad-lab"
 		},
 		{
+			"name": "sq_model_claire",
 			"path": "../../sq_model_claire"
 		}
 	],
