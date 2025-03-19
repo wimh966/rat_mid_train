@@ -11,8 +11,8 @@ from ...op import pscan
 # v, out_proj, ogate, fgate (k, q shared)  Full for RNN ngroups=2 1024 * 64 * 4
 
 
-@layer_registry.register("hybrid_pscan_rnn_full_pe")
-class HybridPscanRNNFullPE(Base):
+@layer_registry.register("hybrid_pscan_rnn_full_interrope")
+class HybridPscanRNNFullInterRoPE(Base):
 
     def __init__(
         self,
@@ -20,7 +20,6 @@ class HybridPscanRNNFullPE(Base):
         num_head=8,
         bias=False,
         chunk_size=64,
-        rope=False, # rope in the second-level or not
         ngroups=2,
         init=None,
         **kwargs,
@@ -35,7 +34,6 @@ class HybridPscanRNNFullPE(Base):
         assert bias is False
         self.d_head = self.d_model // self.num_head
         self.chunk_size = chunk_size
-        self.rope = rope
         self.ngroups = ngroups
 
         self.in_proj = nn.Linear(d_model, 3 * self.d_model + 2 * ngroups * self.d_head, bias=bias, **factory_kwargs)
@@ -51,7 +49,10 @@ class HybridPscanRNNFullPE(Base):
             self.gate_bias.data = torch.log(self.gate_bias.data)
 
     def apply_rope(self, q, k, **kwargs):
-        cos, sin = kwargs.get("rotary_pos_emb", None) # (b a c l p)
+        rotary_pos_emb = kwargs.get("rotary_pos_emb", None) # (b a c l p)
+        if rotary_pos_emb is None:
+            return q, k
+        cos, sin = rotary_pos_emb
         cos, sin = cos[None, None, :, None, :], sin[None, None, :, None, :]
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin)
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
@@ -83,8 +84,7 @@ class HybridPscanRNNFullPE(Base):
         intra_xk = pscan(g.unsqueeze(-1), ((1.0 - g) * torch.cat([x, k], dim=-1)).unsqueeze(-1)).squeeze(-1)
         intra_xk = rearrange(intra_xk, "(b c) l (a p) -> b a c l p", c=num_chunk, a=2*self.num_head)
         intra_x, intra_k = intra_xk[:, :self.num_head], intra_xk[:, self.num_head:]
-        if self.rope:
-            q, intra_k = self.apply_rope(q, intra_k, **kwargs)
+        q, intra_k = self.apply_rope(q, intra_k, **kwargs)
         intra_qk = torch.einsum("baclh,baclh->bacl", q, intra_k)
         mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
         inter_qk = torch.einsum("baclh,bazh->baclz", q, intra_k[..., -1, :]).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3)
@@ -108,6 +108,4 @@ class HybridPscanRNNFullPE(Base):
             model_config._name_
             + "l"
             + f"{model_config.chunk_size}"
-            + "r"
-            + f"{model_config.rope}"
         )

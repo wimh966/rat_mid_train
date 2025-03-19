@@ -5,13 +5,15 @@ from typing import Tuple
 import torch.nn.functional as F
 from einops import rearrange, repeat
 from ....utils.registry import layer_registry, norm_registry
+from ....utils import config as util_config
 from ...base import Base
+from ..util import apply_rotary_pos_emb
 from ...op import pscan
 # k, v, out_proj, fgate/ogate (fgate/ogate lowrank q shared) 1024 * 64 * 2 + 1024 * 64 * 2  
 
 
-@layer_registry.register("hybrid_pscan_attention_half_pe")
-class HybridPscanAttentionHalfPE(Base):
+@layer_registry.register("hybrid_pscan_attention_half_intrarope")
+class HybridPscanAttentionHalfIntraRoPE(Base):
 
     def __init__(
         self,
@@ -19,7 +21,6 @@ class HybridPscanAttentionHalfPE(Base):
         num_head=8,
         bias=False,
         chunk_size=64,
-        rope=False,
         seq_len=1024,
         ngroups=2,
         small_proj="ogate",
@@ -36,7 +37,6 @@ class HybridPscanAttentionHalfPE(Base):
         assert bias is False
         self.d_head = self.d_model // self.num_head
         self.chunk_size = chunk_size
-        self.rope = rope
         self.seq_len = seq_len
         self.ngroups = ngroups
         self.small_proj = small_proj
@@ -55,7 +55,13 @@ class HybridPscanAttentionHalfPE(Base):
             torch.nn.init.uniform_(self.gate_bias, 1, num_chunk - 1)
             self.gate_bias.data = torch.log(self.gate_bias.data)
 
-    def prepare_input(self, hidden_states) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
+    def apply_rope(self, q, k, **kwargs):
+        cos, sin = kwargs.get("rotary_pos_emb", None) # (b l a p)
+        cos, sin = cos[:self.chunk_size][None, :, None, :], sin[:self.chunk_size][None, :, None, :]
+        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin)
+        return q_rope.to(k.dtype), k_rope.to(k.dtype)
+
+    def prepare_input(self, hidden_states, **kwargs) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         # (b c l p)
         inp = self.in_proj(hidden_states)
         if self.small_proj == "fgate":
@@ -64,6 +70,9 @@ class HybridPscanAttentionHalfPE(Base):
             x, k, g, q, z = torch.split(inp, [self.d_model, self.d_model, self.d_model, self.ngroups * self.d_head, self.d_head], dim=-1)
         else:
             raise NotImplementedError
+        q = rearrange(q.repeat(1, 1, self.num_head // self.ngroups), "b l (a p) -> b l a p", a=self.num_head)
+        k = rearrange(k, "b l (a p)-> b l a p", a=self.num_head)
+        q, k = self.apply_rope(q, k, **kwargs)
         return torch.sigmoid(self.gateup_proj(z) if self.small_proj == "ogate" else z), x, torch.sigmoid((self.gateup_proj(g) if self.small_proj == "fgate" else g) + self.gate_bias), q, k
 
     def prepare_output(self, out, z=None): # (out: b l p) 
@@ -78,11 +87,9 @@ class HybridPscanAttentionHalfPE(Base):
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
         hidden_states = rearrange(hidden_states, 'b (c l) p -> (b c) l p', c=num_chunk)
-        z, x, g, q, k = self.prepare_input(hidden_states)
+        z, x, g, q, k = self.prepare_input(hidden_states, **kwargs)
         z = rearrange(z, "(b c) l p -> b (c l) p", c=num_chunk)
-        g = rearrange(g, "(b c) l p -> b c l p", c=num_chunk)
-        q = q.repeat(1, 1, self.num_head // self.ngroups)
-        q, k, x = [m.reshape(-1, self.chunk_size, self.num_head, self.d_head) for m in (q, k, x)]
+        x = x.reshape(-1, self.chunk_size, self.num_head, self.d_head)
         # efficiency problem when chunk_size == 1
         intra_x = flash_attn_func(q, k, x, causal=True) if self.chunk_size != 1 else x
         intra_x = rearrange(intra_x, "(b c) l a p -> b c l (a p)", c=num_chunk)
@@ -110,6 +117,4 @@ class HybridPscanAttentionHalfPE(Base):
             model_config._name_
             + "l"
             + f"{model_config.chunk_size}"
-            + "r"
-            + f"{model_config.rope}"   
         )

@@ -1,4 +1,4 @@
-_name_: absolutelearnedchunkrope
+_name_: intraab_interrope
 dim: ${model.backbone.d_model}
 rope_dim: ${oc.select:model.backbone.seq_cell.k_channel,null}
 max_chunk_size: ${model.backbone.seq_cell.chunk_size}

@@ -6,6 +6,5 @@ k_channel: ${.d_head}
 bias: ${model.backbone.bias}
 ngroups: 2
 small_proj: ogate
-rope: false # false means standard rope otherwise within-chunk rope
 init: ${model.backbone.init}
 chunk_size: 64

@@ -22,7 +22,6 @@ class HybridPscanAttentionHalf(Base):
         num_head=8,
         bias=False,
         chunk_size=64,
-        rope=False,
         seq_len=1024,
         ngroups=2,
         small_proj="ogate",
@@ -39,7 +38,6 @@ class HybridPscanAttentionHalf(Base):
         assert bias is False
         self.d_head = self.d_model // self.num_head
         self.chunk_size = chunk_size
-        self.rope = rope
         self.seq_len = seq_len
         self.ngroups = ngroups
         self.small_proj = small_proj
@@ -59,11 +57,11 @@ class HybridPscanAttentionHalf(Base):
             self.gate_bias.data = torch.log(self.gate_bias.data)
 
     def apply_rope(self, q, k, num_chunk, **kwargs):
-        cos, sin = kwargs.get("rotary_pos_emb", None) # (b c l a p)
-        if self.rope:
-            cos, sin = cos[:self.chunk_size][None, None, :, None, :], sin[:self.chunk_size][None, None, :, None, :]
-        else:
-            cos, sin = cos.reshape(num_chunk, self.chunk_size, self.d_head)[None, ..., None, :], sin.reshape(num_chunk, self.chunk_size, self.d_head)[None, ..., None, :]
+        rotary_pos_emb = kwargs.get("rotary_pos_emb", None) # (b c l a p)
+        if rotary_pos_emb is None:
+            return q, k
+        cos, sin = rotary_pos_emb
+        cos, sin = cos.reshape(num_chunk, self.chunk_size, self.d_head)[None, ..., None, :], sin.reshape(num_chunk, self.chunk_size, self.d_head)[None, ..., None, :]
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin)
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
@@ -124,6 +122,4 @@ class HybridPscanAttentionHalf(Base):
             model_config._name_
             + "l"
             + f"{model_config.chunk_size}"
-            + "r"
-            + f"{model_config.rope}"   
         )
