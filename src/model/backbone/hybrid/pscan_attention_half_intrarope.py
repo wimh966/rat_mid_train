@@ -88,6 +88,7 @@ class HybridPscanAttentionHalfIntraRoPE(Base):
         hidden_states = self.input_norm(hidden_states)
         hidden_states = rearrange(hidden_states, 'b (c l) p -> (b c) l p', c=num_chunk)
         z, x, g, q, k = self.prepare_input(hidden_states, **kwargs)
+        g = rearrange(g, "(b c) l p -> b c l p", c=num_chunk)
         z = rearrange(z, "(b c) l p -> b (c l) p", c=num_chunk)
         x = x.reshape(-1, self.chunk_size, self.num_head, self.d_head)
         # efficiency problem when chunk_size == 1
