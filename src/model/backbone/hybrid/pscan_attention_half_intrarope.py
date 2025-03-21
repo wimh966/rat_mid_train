@@ -56,7 +56,10 @@ class HybridPscanAttentionHalfIntraRoPE(Base):
             self.gate_bias.data = torch.log(self.gate_bias.data)
 
     def apply_rope(self, q, k, **kwargs):
-        cos, sin = kwargs.get("rotary_pos_emb", None) # (b l a p)
+        rotary_pos_emb = kwargs.get("rotary_pos_emb", None) # (b l a p)
+        if rotary_pos_emb is None:
+            return q, k
+        cos, sin = rotary_pos_emb
         cos, sin = cos[:self.chunk_size][None, :, None, :], sin[:self.chunk_size][None, :, None, :]
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin)
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
