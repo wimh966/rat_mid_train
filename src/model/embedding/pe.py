@@ -7,7 +7,8 @@ from ...utils.registry import pe_registry
 class Empty(nn.Module):
 
     def __init__(self, *args, **kwargs):
-        pass
+        super().__init__()
+
     def forward(self, seq_start, seq_end, device, dtype):
         return None, None
 
