@@ -5,6 +5,10 @@
 			"path": ".."
 		},
 		{
+			"name": "sequence_models_eff",
+			"path": "../../sequence_models_eff"
+		},
+		{
 			"name": "sequence_models_fig",
 			"path": "../../sequence_models_fig"
 		},
