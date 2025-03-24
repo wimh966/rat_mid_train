@@ -120,9 +120,7 @@ class Trainer:
             )
             self.wandblog = WandbLog(self.config.wandb, self.logging_metrics, x_axis="step")
 
-    def set_load_save(
-        self,
-    ):
+    def set_load_save(self,):
         self.is_save_checkpoint = getattr(self.config.trainer, "save_checkpoint", False)
         self.is_load_checkpoint = getattr(self.config.trainer, "load_checkpoint", False)
         self.save_interval = int(self.max_step * getattr(self.config.trainer, "save_interval", 0.1))
@@ -137,9 +135,7 @@ class Trainer:
         self.train_loader = util_config.instantiate(registry=data_registry, config=self.config.data.train)
         self.val_loader = util_config.instantiate(registry=data_registry, config=self.config.data.val)
 
-    def build_task(
-        self,
-    ):
+    def build_task(self,):
         self.task = (util_config.instantiate(task_registry,
                                              config=self.config.task,
                                              model_config=self.config.model,
