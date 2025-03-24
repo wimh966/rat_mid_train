@@ -1,8 +1,8 @@
-from causal_conv1d import causal_conv1d_fn
 import torch
 import torch.nn as nn
 from typing import Tuple
 import torch.nn.functional as F
+from torch.nn.attention import flex_attention as fla
 from einops import rearrange, repeat
 from ....utils.registry import layer_registry, norm_registry
 from ...base import Base
@@ -35,7 +35,7 @@ class HybridPscanRNNFullInterRoPE(Base):
         self.d_head = self.d_model // self.num_head
         self.chunk_size = chunk_size
         self.ngroups = ngroups
-
+        self.softmax_scale = self.d_head ** -0.5
         self.in_proj = nn.Linear(d_model, 3 * self.d_model + 2 * ngroups * self.d_head, bias=bias, **factory_kwargs)
         self.gate_bias = nn.Parameter(torch.empty(self.d_model, **factory_kwargs))
         self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
@@ -49,11 +49,11 @@ class HybridPscanRNNFullInterRoPE(Base):
             self.gate_bias.data = torch.log(self.gate_bias.data)
 
     def apply_rope(self, q, k, **kwargs):
-        rotary_pos_emb = kwargs.get("rotary_pos_emb", None) # (b a c l p)
+        rotary_pos_emb = kwargs.get("rotary_pos_emb", None) # (b a l p)
         if rotary_pos_emb is None:
             return q, k
         cos, sin = rotary_pos_emb
-        cos, sin = cos[None, None, :, None, :], sin[None, None, :, None, :]
+        cos, sin = cos[None, None, :, :], sin[None, None, :, :]
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin)
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
@@ -67,6 +67,9 @@ class HybridPscanRNNFullInterRoPE(Base):
         out = z * out
         return self.out_proj(out)
 
+    def block_causal_mask(self, b, h, q_idx, kv_idx):
+        return q_idx // self.chunk_size > kv_idx
+
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
         seq_len = hidden_states.shape[-2]
@@ -74,24 +77,22 @@ class HybridPscanRNNFullInterRoPE(Base):
         num_chunk = seq_len // self.chunk_size
         block_shortcut = hidden_states
         hidden_states = self.input_norm(hidden_states)
-        hidden_states = rearrange(hidden_states, 'b (c l) p -> (b c) l p', c=num_chunk)
         z, x, g, q, k = self.prepare_input(hidden_states)
-        q = (q * self.d_head ** -0.5)
-        z = rearrange(z, "(b c) l p -> b (c l) p", c=num_chunk)
-        q = rearrange(q.repeat(1, 1, self.num_head // self.ngroups), "(b c) l (a p) -> b a c l p", c=num_chunk, a=self.num_head)
+        x, g, k = map(lambda m: rearrange(m, "b (c l) p -> (b c) l p", c=num_chunk), (x, g, k))
         k = k.repeat(1, 1, self.num_head // self.ngroups)
         g = g.repeat(1, 1, 2)
         intra_xk = pscan(g.unsqueeze(-1), ((1.0 - g) * torch.cat([x, k], dim=-1)).unsqueeze(-1)).squeeze(-1)
-        intra_xk = rearrange(intra_xk, "(b c) l (a p) -> b a c l p", c=num_chunk, a=2*self.num_head)
+        intra_xk = rearrange(intra_xk, "(b c) l (a p) -> b a (c l) p", c=num_chunk, a=2*self.num_head)
         intra_x, intra_k = intra_xk[:, :self.num_head], intra_xk[:, self.num_head:]
+        q = rearrange(q.repeat(1, 1, self.num_head // self.ngroups), "b l (a p) -> b a l p", a=self.num_head)
         q, intra_k = self.apply_rope(q, intra_k, **kwargs)
-        intra_qk = torch.einsum("baclh,baclh->bacl", q, intra_k)
-        mask = torch.tril(torch.ones(num_chunk, num_chunk, dtype=torch.bool, device="cuda"), diagonal=-1)
-        inter_qk = torch.einsum("baclh,bazh->baclz", q, intra_k[..., -1, :]).transpose(-2, -3).masked_fill(~mask, -torch.inf).transpose(-2, -3)
-        attn_score = F.softmax(torch.cat([inter_qk, intra_qk.unsqueeze(-1)], dim=-1), dim=-1, dtype=torch.float32).to(k.dtype) # (b a c l z+1)
-        inter_out = torch.einsum("baclz, bazp -> baclp", attn_score[..., :-1], intra_x[..., -1, :])
-        out = inter_out + attn_score[..., -1:] * intra_x # b a c l p
-        out = rearrange(out, "b a c l p -> b (c l) (a p)")
+        block_mask = fla.create_block_mask(self.block_causal_mask, 1, 1, q.shape[2], num_chunk, device="cuda") # block size is indeed something in the kernel level, no?
+        inter_out, lse = fla.flex_attention(q, intra_k[..., self.chunk_size - 1: : self.chunk_size, :],
+                                            intra_x[..., self.chunk_size - 1: : self.chunk_size, :],
+                                            scale=self.softmax_scale, block_mask=block_mask, return_lse=True)
+        score_adjust = 1.0 / (1.0 + torch.exp(torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale - lse)).to(intra_x.dtype).unsqueeze(-1)
+        out = inter_out * score_adjust + (1.0 - score_adjust) * intra_x
+        out = rearrange(out, "b a l p -> b l (a p)")
         final_out = self.prepare_output(out, z) + block_shortcut
         return final_out, None
 

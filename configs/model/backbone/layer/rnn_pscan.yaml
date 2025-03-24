@@ -1,13 +1,5 @@
 _name_: rnn_pscan
 d_model: ${model.backbone.d_model}
-expand_v: 1.0
 bias: ${model.backbone.bias}
-d_conv: 4
 seq_len: ${data.seq_len}
-conv: false
-out_gating: true
-extra_norm: false
-act_fn: silu # identity
 init: ${model.backbone.init}
-conv_init:
-  _name_: torch_uniform

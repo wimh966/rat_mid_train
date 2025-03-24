@@ -1,4 +1,3 @@
-from causal_conv1d import causal_conv1d_fn
 import torch
 import torch.nn as nn
 from typing import Tuple

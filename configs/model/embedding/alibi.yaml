@@ -1,0 +1,2 @@
+_name_: alibi
+num_head: ${model.backbone.seq_cell.num_head}

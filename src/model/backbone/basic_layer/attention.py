@@ -71,8 +71,11 @@ class Attention(Base):
             init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
             init_func(self.conv_weight, self.conv_bias)
 
-    def apply_rope(self, q, k, **kwargs):
-        cos, sin= kwargs.get("rotary_pos_emb", None)
+    def apply_rope(self, q, k, **kwargs): # (b l a p)
+        rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
+        if rotary_pos_emb is None:
+            return q, k
+        cos, sin = rotary_pos_emb
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[None, :, None, :], sin[None, :, None, :]) # (b a l h)
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
@@ -94,7 +97,7 @@ class Attention(Base):
         seq_len = hidden_states.shape[-2]
         hidden_states = self.input_norm(hidden_states)
         z, x, q, k = self.prepare_input(hidden_states, **kwargs)
-        attn_out = flash_attn_func(q, k, x, causal=True).reshape(batch_size, seq_len, self.d_v)
+        attn_out = flash_attn_func(q, k, x, causal=True, alibi_slopes=kwargs.get("alibi_slopes", None)).reshape(batch_size, seq_len, self.d_v)
         final_out = self.prepare_output(attn_out, z) + block_shortcut
         return final_out, None
 

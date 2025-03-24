@@ -1,4 +1,4 @@
-from .backbone import sequence, basic_layer, linear_attention, hybrid, rnn
-from .embedding import embedding, pe
+from .backbone import sequence, basic_layer, hybrid, rnn
+from .embedding import embedding, pe, rope
 from .head import head
 from .nn import activation, norm, init

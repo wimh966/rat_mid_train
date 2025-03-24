@@ -1,4 +1,3 @@
-from causal_conv1d import causal_conv1d_fn
 from flash_attn import flash_attn_func
 import torch
 import torch.nn as nn

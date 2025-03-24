@@ -32,11 +32,11 @@ class LMEmbedding(Base):
         bs, seq = input_ids.shape
         seq_end = seq_start + seq # [seq_start, seq_end)
         hidden_states = self.wte(input_ids)
-        pos_emb_cur, rotary_pos_emb = self.wpe(seq_start, seq_end, hidden_states.device, hidden_states.dtype)
+        pos_emb_cur, pos_emb_later = self.wpe(seq_start, seq_end, hidden_states.device, hidden_states.dtype)
         if pos_emb_cur is not None:
             hidden_states = hidden_states + pos_emb_cur
         hidden_states = self.drop(hidden_states)
-        return hidden_states, {"rotary_pos_emb": rotary_pos_emb}
+        return hidden_states, pos_emb_later # dict
 
     @property
     def d_input(self):
