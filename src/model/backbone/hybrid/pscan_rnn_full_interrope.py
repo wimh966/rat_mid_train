@@ -109,5 +109,5 @@ class HybridPscanRNNFullInterRoPE(Base):
         return (
             model_config._name_
             + "l"
-            + f"{model_config.chunk_size}"
+            + f"{model_config.chunk_size}" + "flex"
         )
