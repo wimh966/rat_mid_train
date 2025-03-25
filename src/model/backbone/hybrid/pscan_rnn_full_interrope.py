@@ -90,8 +90,9 @@ class HybridPscanRNNFullInterRoPE(Base):
         inter_out, lse = fla.flex_attention(q, intra_k[..., self.chunk_size - 1: : self.chunk_size, :],
                                             intra_x[..., self.chunk_size - 1: : self.chunk_size, :],
                                             scale=self.softmax_scale, block_mask=block_mask, return_lse=True)
-        score_adjust = 1.0 / (1.0 + torch.exp(torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale - lse)).to(intra_x.dtype).unsqueeze(-1)
-        out = inter_out * score_adjust + (1.0 - score_adjust) * intra_x
+        score = lse - torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale
+        score_adjust = (1.0 / (1.0 + torch.exp(score))).to(intra_x.dtype).unsqueeze(-1)
+        out = inter_out * (1.0 - score_adjust) + score_adjust * intra_x
         out = rearrange(out, "b a l p -> b l (a p)")
         final_out = self.prepare_output(out, z) + block_shortcut
         return final_out, None
