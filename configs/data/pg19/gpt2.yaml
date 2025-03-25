@@ -1,6 +1,6 @@
 _name_: pg19_gpt2
 seq_len: 8192
-ignore_input_index: 50256 
+ignore_input_index: 50256
 num_bytes: 2
 vocab_size: 50304
 batch_size: 8

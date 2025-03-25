@@ -1,4 +1,4 @@
-# @package _global_ 
+# @package _global_
 defaults:
   - /data: pg19/gpt2
   - /model/backbone: sequence
