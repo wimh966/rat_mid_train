@@ -1,9 +1,9 @@
 _name_: pg19_llama
-seq_len: 8192
+seq_len: 4096
 ignore_input_index: 2
 num_bytes: 2
 vocab_size: 32000
-batch_size: 8
+batch_size: 32
 global_batch_size: 128
 train:
   _name_: lm_ordered # about 3B tokens, iterate it once

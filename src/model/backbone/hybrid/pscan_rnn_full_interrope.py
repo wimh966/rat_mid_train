@@ -70,6 +70,12 @@ class HybridPscanRNNFullInterRoPE(Base):
     def block_causal_mask(self, b, h, q_idx, kv_idx):
         return q_idx // self.chunk_size > kv_idx
 
+    def update_lse(self, lse, cur_lse):
+        max_lse = torch.max(lse, cur_lse)
+        lse_exp = torch.exp(lse - max_lse)
+        cur_lse_exp = torch.exp(cur_lse - max_lse)
+        return lse_exp, cur_lse_exp
+
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
         seq_len = hidden_states.shape[-2]
@@ -90,8 +96,9 @@ class HybridPscanRNNFullInterRoPE(Base):
         inter_out, lse = fla.flex_attention(q, intra_k[..., self.chunk_size - 1: : self.chunk_size, :],
                                             intra_x[..., self.chunk_size - 1: : self.chunk_size, :],
                                             scale=self.softmax_scale, block_mask=block_mask, return_lse=True)
-        score = lse - torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale
-        score_adjust = (1.0 / (1.0 + torch.exp(score))).to(intra_x.dtype).unsqueeze(-1)
+        cur_lse = (torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale).to(torch.float32)
+        lse_exp, cur_lse_exp = self.update_lse(lse, cur_lse)
+        score_adjust = (cur_lse_exp / (lse_exp + cur_lse_exp)).to(intra_x.dtype).unsqueeze(-1)
         out = inter_out * (1.0 - score_adjust) + score_adjust * intra_x
         out = rearrange(out, "b a l p -> b l (a p)")
         final_out = self.prepare_output(out, z) + block_shortcut
