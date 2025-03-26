@@ -8,7 +8,7 @@ from transformers import LlamaTokenizer
 
 
 long_path = "/capstor/store/cscs/swissai/a06/datasets_raw/fineweb-edu-sample-100BT/sample/100BT/"
-cache_dir = "/capstor/store/cscs/swissai/a10/datasets_tokenized/fineweb/llama_files/"
+cache_dir = "/capstor/store/cscs/swissai/a10/datasets_tokenized/fineweb_edu_100B/llama_files/"
 
 
 def tokenize(tokenizer, num_proc, dataset):
@@ -35,7 +35,7 @@ def tokenize(tokenizer, num_proc, dataset):
 
 def save_to_npmemmap(split, dset, tokenizer, path):
     print(split)
-    filename = os.path.join(os.path.join(cache_dir), f"{path}.bin")
+    filename = os.path.join(cache_dir, f"{path}.bin")
     dtype = np.uint16  # (can do since enc.max_token_value == 32000 is < 2**16)
     arr_len = np.sum(dset['len'], dtype=np.uint64)
     arr = np.memmap(filename, dtype=dtype, mode="w+", shape=(arr_len,))
@@ -62,7 +62,7 @@ def parse_args():
 def main(args):
     print(args.num_proc)
     new_dataset = []
-    for i in range(4):
+    for i in range(14):
         for j in range(10):
             str_name = f"0{i}_0000{j}" if i >= 10 else f"00{i}_0000{j}"
             fineweb_chunk = load_dataset(path=long_path, split="train", data_files=f"{str_name}.parquet")
@@ -75,5 +75,35 @@ def main(args):
             print(f"Finish {i} and {j}")
 
 
+def aggregate_files(split):
+    num_tokens = 0
+    dtype = np.uint16
+    for i in range(14):
+        for j in range(10):
+            str_name = f"0{i}_0000{j}" if i >= 10 else f"00{i}_0000{j}"
+            path = str_name + f"_{split}"
+            filename = os.path.join(cache_dir, f"{path}.bin")
+            arr = np.memmap(filename, dtype=dtype, mode="r")
+            num_tokens += len(arr)
+    print(num_tokens)
+    new_path = "/capstor/store/cscs/swissai/a10/datasets_tokenized/fineweb_edu_100B"
+    new_file = os.path.join(new_path, f"llama-{split}.bin")
+    new_arr = np.memmap(new_file, dtype=dtype, mode="w+", shape=(num_tokens, ))
+
+    idx = 0
+    for i in range(14):
+        for j in range(10):
+            str_name = f"0{i}_0000{j}" if i >= 10 else f"00{i}_0000{j}"
+            path = str_name + f"_{split}"
+            filename = os.path.join(cache_dir, f"{path}.bin")
+            arr = np.memmap(filename, dtype=dtype, mode="r")
+
+            new_arr[idx : idx + len(arr)] = arr[:]
+            idx += len(arr)
+        new_arr.flush()
+
+
 if __name__ == "__main__":
-    main(parse_args())
+    # main(parse_args())
+    aggregate_files("train")
+    aggregate_files("val")
