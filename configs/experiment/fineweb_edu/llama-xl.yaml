@@ -52,3 +52,4 @@ trainer:
   log_interval: 100
   eval_when_log: false
   dtype: bfloat16
+  save_dir: /scratch/xwei/sequence_model/ckpt_1B_100BT/

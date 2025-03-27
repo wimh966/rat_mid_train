@@ -128,7 +128,7 @@ class Trainer:
         data_long_name = self.config.data._name_ + str(self.config.data.seq_len)
         self.save_dir = os.path.join(self.config.trainer.save_dir, data_long_name + "-" + task_long_name, str(self.config.optim.optimizer.lr).replace(".", "x"))
         print("plan to save or load checkpoint in {} for each {} step".format(self.save_dir, self.save_interval))
-        if not os.path.exists(self.save_dir) and self.is_save_checkpoint:
+        if not os.path.exists(self.save_dir) and self.is_save_checkpoint and self.gpu_id == 0:
             os.makedirs(self.save_dir)
 
     def build_dataloader(self):
