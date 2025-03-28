@@ -7,12 +7,7 @@ from ....utils.registry import layer_registry, activation_registry, norm_registr
 from ....utils import config as util_config
 from ...base import Base
 from ..util import apply_rotary_pos_emb
-"""
-choices include out_gating, expand_qk and expand_v, num_head_qk.
-no extra normalization
-use flash attention for faster computation compared to the gated attention in linear_attentin_base
-TODO: support GQA, MQA
-"""
+
 
 @layer_registry.register("attention")
 class Attention(Base):
@@ -20,16 +15,9 @@ class Attention(Base):
     def __init__(
         self,
         d_model,
-        expand_qk=1.0,
-        expand_v=1.0,
         num_head=8,
-        num_head_qk=8,
         bias=False,
-        conv=False,
-        d_conv=4,
-        out_gating=False,
         init=None,
-        conv_init=None,
         ln="rmsnorm",
         **kwargs,
     ):
@@ -39,66 +27,41 @@ class Attention(Base):
             "dtype": kwargs.get("dtype", torch.float32),
         }
         self.d_model = d_model
-        self.d_v = int(d_model * expand_v)
-        self.d_qk = int(d_model * expand_qk)
         self.num_head = num_head
-        self.num_head_qk = num_head_qk
         assert self.d_model % self.num_head == 0
-        assert self.d_qk % self.num_head_qk == 0
-        self.d_head_qk = self.d_qk // self.num_head_qk
-        self.d_head_v = self.d_v // self.num_head
-
-        self.d_conv = d_conv
-        self.conv = conv
-        self.out_gating = out_gating
-
-        # in_proj first
-        xbc_proj = self.d_v + 2 * self.d_qk
-        in_proj = xbc_proj + (self.d_v if self.out_gating else 0)
-        self.in_proj = nn.Linear(d_model, in_proj, bias=bias, **factory_kwargs)
-        if self.conv:
-            self.conv_bias = torch.nn.Parameter(torch.empty(xbc_proj, **factory_kwargs))
-            self.conv_weight = torch.nn.Parameter(torch.empty(xbc_proj, self.d_conv, **factory_kwargs))
-        self.input_norm = norm_registry[ln](self.d_model, eps=1.0e-6, **factory_kwargs)
-        self.out_proj = nn.Linear(self.d_v, self.d_model, bias=bias, **factory_kwargs)
-
+        self.d_head = self.d_model // self.num_head
+        self.in_proj = nn.Linear(d_model, 3 * d_model, bias=bias, **factory_kwargs)
+        self.input_norm = norm_registry[ln](self.d_model, **factory_kwargs)
+        self.out_proj = nn.Linear(d_model, d_model, bias=bias, **factory_kwargs)
         self.init = init
-        self.conv_init = conv_init
 
     def init_weights(self, init_config):
         super().init_weights(init_config)
-        if self.conv:
-            init_func = util_config.instantiate(init_registry, self.conv_init, partial=True)
-            init_func(self.conv_weight, self.conv_bias)
 
     def apply_rope(self, q, k, **kwargs): # (b l a p)
         rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
         if rotary_pos_emb is None:
             return q, k
         cos, sin = rotary_pos_emb
-        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[None, :, None, :], sin[None, :, None, :]) # (b a l h)
+        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[None, :, None, :], sin[None, :, None, :])
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
     def prepare_input(self, hidden_states, **kwargs):
-        zxqk = self.in_proj(hidden_states)
-        z, x, q, k = torch.split(zxqk, [self.d_v if self.out_gating else 0, self.d_v, self.d_qk, self.d_qk], dim=-1)
-        x, k, q = [rearrange(m, "b l (a h) -> b l a h", a=head) for m, head in zip((x, k, q), (self.num_head, self.num_head_qk, self.num_head_qk))]
+        xqk = self.in_proj(hidden_states)
+        x, q, k = torch.split(xqk, [self.d_model, self.d_model, self.d_model], dim=-1)
+        x, q, k = map(lambda m: rearrange(m, "b l (a p) -> b l a p", a=self.num_head), (x, q, k))
         q, k = self.apply_rope(q, k, **kwargs)
-        return z, x, q, k
-
-    def prepare_output(self, out, z=None): # (out: b a l p) 
-        out = torch.sigmoid(z) * out if self.out_gating else out
-        return self.out_proj(out)
+        return x, q, k
 
     def forward(self, hidden_states, return_state=False, **kwargs):
         assert return_state is False
-        block_shortcut = hidden_states
+        shortcut = hidden_states
         batch_size = hidden_states.shape[0]
-        seq_len = hidden_states.shape[-2]
+        seq_len = hidden_states.shape[-2]  # (b l p)
         hidden_states = self.input_norm(hidden_states)
-        z, x, q, k = self.prepare_input(hidden_states, **kwargs)
-        attn_out = flash_attn_func(q, k, x, causal=True, alibi_slopes=kwargs.get("alibi_slopes", None)).reshape(batch_size, seq_len, self.d_v)
-        final_out = self.prepare_output(attn_out, z) + block_shortcut
+        x, q, k = self.prepare_input(hidden_states, **kwargs)
+        attn_out = flash_attn_func(q, k, x, causal=True, alibi_slopes=kwargs.get("alibi_slopes", None)).reshape(batch_size, seq_len, self.d_model)
+        final_out = self.out_proj(attn_out) + shortcut
         return final_out, None
 
     def step(self, hidden_states, states=None):
