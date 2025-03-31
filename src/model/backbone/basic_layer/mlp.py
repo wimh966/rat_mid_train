@@ -49,12 +49,9 @@ class FFN(Base):  # two layers + ln + residual connection
         return 2 * bs * self.nparams
 
     @property
-    def nparams(
-        self,
-    ):
+    def nparams(self,):
         return sum([w.numel() for w in self.fc1.parameters()]) + sum(
-            [w.numel() for w in self.fc2.parameters()]
-        )
+            [w.numel() for w in self.fc2.parameters()])
 
     @staticmethod
     def get_ckpt_name(model_config):

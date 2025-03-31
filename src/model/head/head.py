@@ -23,10 +23,6 @@ class LMHead(Base):
         lm_logits = self.lm_head(input)
         return lm_logits
 
-    def step(self, input):
-        lm_logits = self.lm_head(input)
-        return lm_logits
-
     @property
     def d_input(self):
         return self.d_model

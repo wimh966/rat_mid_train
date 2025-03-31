@@ -6,6 +6,7 @@ from ....utils.registry import layer_registry, init_registry, activation_registr
 from ....utils import config as util_config
 from ...base import Base
 from ...op import pscan
+from ..cache import RNNCache
 
 
 @layer_registry.register("rnn_pscan")
@@ -30,6 +31,7 @@ class RNNPscan(Base):
         self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
         self.init = init
         self.seq_len = seq_len
+        self.layer_id = kwargs.get("layer_id", 0)
 
     def init_weights(self, init_config):
         super().init_weights(init_config)
@@ -45,14 +47,30 @@ class RNNPscan(Base):
         out = z * out
         return self.out_proj(out)
 
-    def forward(self, hidden_states, return_state=False, **kwargs):
-        assert return_state is False
+    def forward(self, hidden_states, cache: RNNCache=None, **kwargs):
         shortcut = hidden_states
+        bs = hidden_states.shape[0]
         hidden_states = self.input_norm(hidden_states)
         z, x, g = self.prepare_input(hidden_states)
-        intra_x = pscan(g.unsqueeze(-1), ((1.0 - g) * x).unsqueeze(-1)).squeeze(-1)
-        final_out = self.prepare_output(intra_x, z) + shortcut
-        return final_out, None
+        new_x = pscan(g.unsqueeze(-1), ((1.0 - g) * x).unsqueeze(-1)).squeeze(-1)
+        if cache is not None: # (b, 1, d) 
+            cache.cache[self.layer_id][cache.bs_start: cache.bs_start + bs].copy_(new_x[:, -1:, :])
+        final_out = self.prepare_output(new_x, z) + shortcut
+        return final_out
+
+    def step(self, hidden_states, cache: RNNCache=None, **kwargs): # (b l p) cache # (b l p)
+        shortcut = hidden_states
+        bs = hidden_states.shape[0]
+        hidden_states = self.input_norm(hidden_states)
+        z, x, g = self.prepare_input(hidden_states)
+        rnncache = cache.cache[self.layer_id][cache.bs_start: cache.bs_start + bs]
+        if cache.seq_start == 0:
+            new_x = (1.0 - g) * x
+        else:
+            new_x = g * rnncache + (1.0 - g) * x
+        rnncache.copy_(new_x)
+        final_out = self.prepare_output(new_x, z) + shortcut
+        return final_out
 
     def nflops(self, bs, seq_len):
         pass

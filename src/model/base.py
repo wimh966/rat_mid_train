@@ -26,6 +26,12 @@ class Base(nn.Module):
         else:
             pass
 
+    def forward(self, x, *args, **kwargs):
+        return x
+
+    def step(self, x, *args, **kwargs):
+        return self.forward(x, *args, **kwargs)
+
     @property
     def d_input(self):
         pass

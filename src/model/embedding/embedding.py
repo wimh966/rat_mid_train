@@ -38,6 +38,16 @@ class LMEmbedding(Base):
         hidden_states = self.drop(hidden_states)
         return hidden_states, pos_emb_later # dict
 
+    def step(self, input_ids, seq_start=0):
+        bs, seq = input_ids.shape
+        seq_end = seq_start + seq # [seq_start, seq_end)
+        hidden_states = self.wte(input_ids)
+        pos_emb_cur, pos_emb_later = self.wpe.step(seq_start, seq_end, hidden_states.device, hidden_states.dtype)
+        if pos_emb_cur is not None:
+            hidden_states = hidden_states + pos_emb_cur
+        hidden_states = self.drop(hidden_states)
+        return hidden_states, pos_emb_later # dict
+
     @property
     def d_input(self):
         return self.vocab_size

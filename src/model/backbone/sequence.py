@@ -21,20 +21,15 @@ class SequenceBlock(nn.Module):
         self.seq_layer = util_config.instantiate(layer_registry, seq_cell, **kwargs)
         self.hidden_layer = util_config.instantiate(layer_registry, hidden_cell, **kwargs)
 
-    def forward(
-        self,
-        hidden_states,
-        return_state=False,
-        **kwargs,  # rotary pos embedding
-    ):
-        hidden_states, state = self.seq_layer(hidden_states, return_state, **kwargs)
+    def forward(self, hidden_states, cache=None, **kwargs):
+        hidden_states = self.seq_layer(hidden_states, cache, **kwargs)
         hidden_states = self.hidden_layer(hidden_states)
-        return hidden_states, state if return_state else None
+        return hidden_states
 
-    def step(self, hidden_states, state=None, **kwargs):
-        hidden_states, new_state = self.seq_layer.step(hidden_states, state, **kwargs)
-        hidden_states = self.hidden_layer(hidden_states)
-        return hidden_states, new_state
+    def step(self, hidden_states, cache=None, **kwargs):
+        hidden_states = self.seq_layer.step(hidden_states, cache, **kwargs)
+        hidden_states = self.hidden_layer.step(hidden_states)
+        return hidden_states
 
 
 @backbone_registry.register("sequence")
@@ -57,7 +52,7 @@ class SequenceBackbone(Base):
         self.d_model = d_model
         self.init = init
         self.layers = nn.ModuleList(
-            [SequenceBlock(seq_cell, hidden_cell, **kwargs) for i in range(num_layers)]
+            [SequenceBlock(seq_cell, hidden_cell, layer_id=i, **kwargs) for i in range(num_layers)]
         )
         self.ln = norm_registry[ln](d_model)
         self.init_weights(init)
@@ -68,27 +63,17 @@ class SequenceBackbone(Base):
             l.hidden_layer.init_weights(init_config)
         self._init_weights(self.ln)
 
-    def forward(
-        self,
-        hidden_states,
-        return_state=False,
-        **kwargs,
-    ):
-        state_list = []
-        for layer in self.layers:
-            hidden_states, state = layer(hidden_states, return_state=return_state, **kwargs)
-            if return_state:
-                state_list.append(state)
-        hidden_states = self.ln(hidden_states)
-        return hidden_states, torch.stack(state_list) if return_state else None
-
-    def step(self, hidden_states, state=None, **kwargs):
-        new_state_list = []
+    def forward(self, hidden_states, cache=None, **kwargs):
         for i, layer in enumerate(self.layers):
-            hidden_states, new_state = layer.step(hidden_states, state[i], **kwargs)
-            new_state_list.append(new_state)
+            hidden_states = layer(hidden_states, cache, **kwargs)
         hidden_states = self.ln(hidden_states)
-        return hidden_states, torch.stack(new_state_list)
+        return hidden_states
+
+    def step(self, hidden_states, cache=None, **kwargs):
+        for i, layer in enumerate(self.layers):
+            hidden_states = layer.step(hidden_states, cache, **kwargs)
+        hidden_states = self.ln(hidden_states)
+        return hidden_states
 
     @property
     def d_input(self):

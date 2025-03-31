@@ -16,6 +16,7 @@ bytes2datatype = {1: np.uint8, 2: np.uint16, 4: np.uint32}
 class LMOrderedDataloader:  # ensure that we only iterate it just once. Otherwise, I think for LM tasks, it's better to use LMRandomDataloader.
     # based on samples (* seq_len = tokens)
     # ddp used as many gpu as we have here
+    # TODO: to ensure all the things are same and no repetition here, current lmordered requires user to always to same number of gpu during training.
     def __init__(
         self,
         tokenized_file_path,  # always passed tokenized_file_path

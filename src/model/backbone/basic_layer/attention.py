@@ -1,4 +1,3 @@
-from flash_attn import flash_attn_func
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
@@ -6,6 +5,7 @@ from einops import rearrange
 from ....utils.registry import layer_registry, activation_registry, norm_registry, init_registry
 from ....utils import config as util_config
 from ...base import Base
+from ..cache import AttentionCache
 from ..util import apply_rotary_pos_emb
 
 
@@ -28,6 +28,7 @@ class Attention(Base):
         }
         self.d_model = d_model
         self.num_head = num_head
+        self.layer_id = kwargs.get("layer_id", 0)
         assert self.d_model % self.num_head == 0
         self.d_head = self.d_model // self.num_head
         self.in_proj = nn.Linear(d_model, 3 * d_model, bias=bias, **factory_kwargs)
@@ -38,34 +39,47 @@ class Attention(Base):
     def init_weights(self, init_config):
         super().init_weights(init_config)
 
-    def apply_rope(self, q, k, **kwargs): # (b l a p)
+    def apply_rope(self, q, k, **kwargs): # (b a l p)
         rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
         if rotary_pos_emb is None:
             return q, k
         cos, sin = rotary_pos_emb
-        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[None, :, None, :], sin[None, :, None, :])
+        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[None, None, :, :], sin[None, None, :, :])
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
     def prepare_input(self, hidden_states, **kwargs):
         xqk = self.in_proj(hidden_states)
         x, q, k = torch.split(xqk, [self.d_model, self.d_model, self.d_model], dim=-1)
-        x, q, k = map(lambda m: rearrange(m, "b l (a p) -> b l a p", a=self.num_head), (x, q, k))
+        x, q, k = map(lambda m: rearrange(m, "b l (a p) -> b a l p", a=self.num_head), (x, q, k))
         q, k = self.apply_rope(q, k, **kwargs)
         return x, q, k
 
-    def forward(self, hidden_states, return_state=False, **kwargs):
-        assert return_state is False
+    def forward(self, hidden_states, cache: AttentionCache=None, **kwargs):
         shortcut = hidden_states
-        batch_size = hidden_states.shape[0]
-        seq_len = hidden_states.shape[-2]  # (b l p)
+        bs, seq_len, _ = hidden_states.shape # (b l p)
         hidden_states = self.input_norm(hidden_states)
         x, q, k = self.prepare_input(hidden_states, **kwargs)
-        attn_out = flash_attn_func(q, k, x, causal=True, alibi_slopes=kwargs.get("alibi_slopes", None)).reshape(batch_size, seq_len, self.d_model)
+        if cache is not None: # (b a l p)
+            cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs, :, cache.seq_start: cache.seq_start + seq_len].copy_(k)
+            cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs, :, cache.seq_start: cache.seq_start + seq_len].copy_(x)
+        attn_out = F.scaled_dot_product_attention(q, k, x, is_causal=True).reshape(bs, seq_len, self.d_model)
         final_out = self.out_proj(attn_out) + shortcut
-        return final_out, None
+        return final_out
 
-    def step(self, hidden_states, states=None):
-        pass
+    def step(self, hidden_states, cache: AttentionCache=None, **kwargs): # hidden_states: (b 1 p)
+        shortcut = hidden_states
+        bs, seq_len, _ = hidden_states.shape # (b l p)
+        hidden_states = self.input_norm(hidden_states)
+        x, q, k = self.prepare_input(hidden_states, **kwargs)
+        kcache, vcache = cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs], cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs]
+        kcache[:, :, cache.seq_start: cache.seq_start + seq_len].copy_(k)
+        vcache[:, :, cache.seq_start: cache.seq_start + seq_len].copy_(x)
+        attn_out = F.scaled_dot_product_attention(q,
+                                                  kcache[:, :, :cache.seq_start + seq_len],
+                                                  vcache[:, :, :cache.seq_start + seq_len],
+                                                  is_causal=False).reshape(bs, seq_len, self.d_model)
+        final_out = self.out_proj(attn_out) + shortcut
+        return final_out
 
     def nflops(self, bs, seq_len):
         pass
