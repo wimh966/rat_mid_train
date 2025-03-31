@@ -19,7 +19,7 @@ class IntraAbInterRoPE(nn.Module):
         inv_freq_rope = 1.0 / (self.base ** (torch.arange(0, self.rope_dim, 2).float().to(device) / self.rope_dim))
         self.register_buffer("inv_freq_rope", inv_freq_rope, persistent=False)
         self._set_cos_sin_cache_rope(num_chunk=max_num_chunk, device=inv_freq_rope.device, dtype=inv_freq_rope.dtype)
-        self.ab_wpe = nn.Embedding(self.max_chunk_size, self.dim)
+        self.ab_wpe = nn.Embedding(self.max_chunk_size, self.dim).to(device)
 
     def _set_cos_sin_cache_rope(self, num_chunk, device, dtype):
         t = torch.arange(num_chunk, device=device, dtype=dtype)

@@ -66,8 +66,8 @@ class HybridRNNCache:
         self.seq_start = 0
         for i in range(num_layer):
             # ensure each chunk starts from 0
-            kcache = torch.empty(self.max_bs, self.num_head, self.max_num_chunk, self.d_model, dtype=dtype, device=device)
-            vcache = torch.empty(self.max_bs, self.num_head, self.max_num_chunk, self.d_model, dtype=dtype, device=device)
+            kcache = torch.empty(self.max_bs, self.num_head, self.max_num_chunk, self.d_head, dtype=dtype, device=device)
+            vcache = torch.empty(self.max_bs, self.num_head, self.max_num_chunk, self.d_head, dtype=dtype, device=device)
             lastkcache = torch.zeros(self.max_bs, 1, self.d_model, dtype=dtype, device=device)
             lastvcache = torch.zeros(self.max_bs, 1, self.d_model, dtype=dtype, device=device)
             self.cache[i] = (kcache, vcache, lastkcache, lastvcache)

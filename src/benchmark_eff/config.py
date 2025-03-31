@@ -27,7 +27,7 @@ class Config1(BaseConfig):
     })
 
 
-class Config1(BaseConfig):
+class Config2(BaseConfig):
     d_model = 2048
     d_head = 128
     num_head = 16
