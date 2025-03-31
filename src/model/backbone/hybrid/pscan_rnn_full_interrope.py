@@ -6,7 +6,7 @@ from torch.nn.attention import flex_attention as fla
 from ....utils.registry import layer_registry, norm_registry
 from ...base import Base
 from ..util import apply_rotary_pos_emb
-from ...op import pscan
+from ...op import pscan, merge_last_token, merge_last_token_naive
 from ..cache import HybridRNNCache
 # v, out_proj, ogate, fgate (k, q shared)  Full for RNN ngroups=2 1024 * 64 * 4
 
@@ -70,12 +70,6 @@ class HybridPscanRNNFullInterRoPE(Base):
     def block_causal_mask(self, b, h, q_idx, kv_idx):
         return q_idx // self.chunk_size > kv_idx
 
-    def update_lse(self, lse, cur_lse):
-        max_lse = torch.max(lse, cur_lse)
-        lse_exp = torch.exp(lse - max_lse)
-        cur_lse_exp = torch.exp(cur_lse - max_lse)
-        return lse_exp, cur_lse_exp
-
     def forward(self, hidden_states, cache: HybridRNNCache=None, **kwargs):
         bs, seq_len, _ = hidden_states.shape
         assert seq_len % self.chunk_size == 0
@@ -92,20 +86,18 @@ class HybridPscanRNNFullInterRoPE(Base):
         intra_x = intra_xk[..., :self.d_model].transpose(1, 2).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         intra_k = intra_xk[..., self.d_model:].transpose(1, 2).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         q, intra_k = self.apply_rope(q, intra_k, **kwargs)
-        cur_lse = (torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale).to(torch.float32)
         chunk_intra_k = intra_k[..., self.chunk_size - 1: : self.chunk_size, :]
         chunk_intra_x = intra_x[..., self.chunk_size - 1: : self.chunk_size, :]
+
         if cache is not None:
             cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs, :, cache.chunk_start: cache.chunk_start + num_chunk].copy_(chunk_intra_k)
             cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs, :, cache.chunk_start: cache.chunk_start + num_chunk].copy_(chunk_intra_x)
             # TODO: consider the case when seq_len is not multiple of chunks, then also saves the last token value here
 
         block_mask = fla.create_block_mask(self.block_causal_mask, 1, 1, q.shape[2], num_chunk, device="cuda")
-        inter_out, lse = fla.flex_attention(q, chunk_intra_k, chunk_intra_x, scale=self.softmax_scale, block_mask=block_mask, return_lse=True)
-        lse_exp, cur_lse_exp = self.update_lse(lse, cur_lse)
-        score_adjust = (cur_lse_exp / (lse_exp + cur_lse_exp)).to(intra_x.dtype).unsqueeze(-1)
-        out = inter_out * (1.0 - score_adjust) + score_adjust * intra_x
-        out = out.transpose(1, 2).reshape(bs, seq_len, self.d_model)
+        inter_out, inter_lse = fla.flex_attention(q, chunk_intra_k, chunk_intra_x, scale=self.softmax_scale, block_mask=block_mask, return_lse=True)
+        intra_lse = (torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale).to(torch.float32)
+        out = merge_last_token_naive(inter_out, intra_x, inter_lse, intra_lse).transpose(1, 2).reshape(bs, seq_len, self.d_model)
         final_out = self.prepare_output(out, z) + shortcut
         return final_out
 
