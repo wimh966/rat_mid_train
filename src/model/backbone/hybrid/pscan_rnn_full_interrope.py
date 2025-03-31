@@ -6,7 +6,7 @@ from torch.nn.attention import flex_attention as fla
 from ....utils.registry import layer_registry, norm_registry
 from ...base import Base
 from ..util import apply_rotary_pos_emb
-from ...op import pscan, merge_last_token, merge_last_token_naive
+from ...op import pscan, merge_last_token, merge_last_token_naive, merge_last_token_naive_unsafe
 from ..cache import HybridRNNCache
 # v, out_proj, ogate, fgate (k, q shared)  Full for RNN ngroups=2 1024 * 64 * 4
 
@@ -97,6 +97,7 @@ class HybridPscanRNNFullInterRoPE(Base):
         block_mask = fla.create_block_mask(self.block_causal_mask, 1, 1, q.shape[2], num_chunk, device="cuda")
         inter_out, inter_lse = fla.flex_attention(q, chunk_intra_k, chunk_intra_x, scale=self.softmax_scale, block_mask=block_mask, return_lse=True)
         intra_lse = (torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale).to(torch.float32)
+
         out = merge_last_token_naive(inter_out, intra_x, inter_lse, intra_lse).transpose(1, 2).reshape(bs, seq_len, self.d_model)
         final_out = self.prepare_output(out, z) + shortcut
         return final_out

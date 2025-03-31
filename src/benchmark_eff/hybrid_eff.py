@@ -84,7 +84,7 @@ class Hybrid:
 if __name__ == "__main__":
     config = Config2()
     seq_list = [4096, 8192, 16384, 32768]
-    bs_list = [16, 8, 4, 2]
+    bs_list = [8, 4, 2, 1]
     for i in range(4):
         model = Hybrid(bs_list[i], seq_list[i], 512, config)
         train_ms = model.bench_train()

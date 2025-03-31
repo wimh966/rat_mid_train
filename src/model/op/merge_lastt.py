@@ -31,4 +31,9 @@ def merge_last_token_naive(inter_out, intra_out, inter_lse, intra_lse):
     return inter_out * inter_adjust + intra_adjust * intra_out
 
 
+def merge_last_token_naive_unsafe(inter_out, intra_out, inter_lse, intra_lse):
+    score_adjust = (1.0 / (1.0 + torch.exp(inter_lse - intra_lse))).to(intra_out.dtype).unsqueeze(-1)
+    return inter_out * (1.0 - score_adjust) + score_adjust * intra_out
+
+
 merge_last_token = MergeLastToken.apply
