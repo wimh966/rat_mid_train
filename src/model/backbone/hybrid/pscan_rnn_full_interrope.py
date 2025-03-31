@@ -3,7 +3,6 @@ import torch.nn as nn
 from typing import Tuple
 import torch.nn.functional as F
 from torch.nn.attention import flex_attention as fla
-from einops import rearrange, repeat
 from ....utils.registry import layer_registry, norm_registry
 from ...base import Base
 from ..util import apply_rotary_pos_emb
@@ -85,19 +84,17 @@ class HybridPscanRNNFullInterRoPE(Base):
         hidden_states = self.input_norm(hidden_states)
         z, x, g, q, k = self.prepare_input(hidden_states)
 
-        x, g, k = map(lambda m: rearrange(m, "b (c l) p -> (b c) l p", c=num_chunk), (x, g, k))
         k = k.repeat(1, 1, self.num_head // self.ngroups)
-        g = g.repeat(1, 1, 2)
-        intra_xk = pscan(g.unsqueeze(-1), ((1.0 - g) * torch.cat([x, k], dim=-1)).unsqueeze(-1)).squeeze(-1)
-        intra_xk = rearrange(intra_xk, "(b c) l (a p) -> b a (c l) p", c=num_chunk, a=2*self.num_head)
-        intra_x, intra_k = intra_xk[:, :self.num_head], intra_xk[:, self.num_head:]
-
-        q = rearrange(q.repeat(1, 1, self.num_head // self.ngroups), "b l (a p) -> b a l p", a=self.num_head)
+        q = q.repeat(1, 1, self.num_head // self.ngroups).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
+        x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model).transpose(1, 2), (x, g, k))
+        g = g.repeat(1, 1, 1, 2)
+        intra_xk = pscan(g, ((1.0 - g) * torch.cat([x, k], dim=-1)))
+        intra_x = intra_xk[..., :self.d_model].transpose(1, 2).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
+        intra_k = intra_xk[..., self.d_model:].transpose(1, 2).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         q, intra_k = self.apply_rope(q, intra_k, **kwargs)
         cur_lse = (torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale).to(torch.float32)
         chunk_intra_k = intra_k[..., self.chunk_size - 1: : self.chunk_size, :]
         chunk_intra_x = intra_x[..., self.chunk_size - 1: : self.chunk_size, :]
-
         if cache is not None:
             cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs, :, cache.chunk_start: cache.chunk_start + num_chunk].copy_(chunk_intra_k)
             cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs, :, cache.chunk_start: cache.chunk_start + num_chunk].copy_(chunk_intra_x)
@@ -108,7 +105,7 @@ class HybridPscanRNNFullInterRoPE(Base):
         lse_exp, cur_lse_exp = self.update_lse(lse, cur_lse)
         score_adjust = (cur_lse_exp / (lse_exp + cur_lse_exp)).to(intra_x.dtype).unsqueeze(-1)
         out = inter_out * (1.0 - score_adjust) + score_adjust * intra_x
-        out = rearrange(out, "b a l p -> b l (a p)")
+        out = out.transpose(1, 2).reshape(bs, seq_len, self.d_model)
         final_out = self.prepare_output(out, z) + shortcut
         return final_out
 
@@ -129,7 +126,7 @@ class HybridPscanRNNFullInterRoPE(Base):
             new_x = g * lastvcache + (1.0 - g) * x
         lastkcache.copy_(new_k)
         lastvcache.copy_(new_x)
-        q, new_k, new_x = map(lambda m: rearrange(m, "b l (a p) -> b a l p", a=self.num_head), (q, new_k, new_x))
+        q, new_k, new_x = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (q, new_k, new_x))
         q, new_k = self.apply_rope(q, new_k, **kwargs)
         kcache[:, :, cache.chunk_start: cache.chunk_start + 1].copy_(new_k)
         vcache[:, :, cache.chunk_start: cache.chunk_start + 1].copy_(new_x)

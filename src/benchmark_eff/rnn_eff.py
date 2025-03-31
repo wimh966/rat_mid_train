@@ -70,11 +70,18 @@ class RNN:
     
 
 if __name__ == "__main__":
-    config = Config1()
-    seq_len = 32768
-    bs = 32
-    model = RNN(bs, seq_len, config)
-    train_ms = model.bench_train()
-    context_ms = model.bench_context()
-    gen_ms = model.bench_gen()
-    print("train: {:.2f}, context: {:.2f}, gen: {:.2f}".format(train_ms, context_ms, gen_ms))
+    # config = Config1()
+    # seq_len = 32768
+    # bs = 32
+    # model = RNN(bs, seq_len, config)
+    # train_ms = model.bench_train()
+    # context_ms = model.bench_context()
+    # gen_ms = model.bench_gen()
+    # print("train: {:.2f}, context: {:.2f}, gen: {:.2f}".format(train_ms, context_ms, gen_ms))
+    config = Config2()
+    seq_list = [256, 512, 1024, 4096, 8192, 16384, 32768]
+    bs_list = [256, 1, 1, 8, 4, 2, 1]
+    for i in range(4):
+        model = RNN(bs_list[i], seq_list[i], config)
+        train_ms = model.bench_train()
+        print("seq: {}, bs:{}, time: {:.2f}".format(seq_list[i], bs_list[i], train_ms))

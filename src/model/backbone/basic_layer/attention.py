@@ -1,7 +1,6 @@
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
-from einops import rearrange
 from ....utils.registry import layer_registry, activation_registry, norm_registry, init_registry
 from ....utils import config as util_config
 from ...base import Base
@@ -47,18 +46,18 @@ class Attention(Base):
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[None, None, :, :], sin[None, None, :, :])
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
 
-    def prepare_input(self, hidden_states, **kwargs):
+    def prepare_input(self, hidden_states):
         xqk = self.in_proj(hidden_states)
         x, q, k = torch.split(xqk, [self.d_model, self.d_model, self.d_model], dim=-1)
-        x, q, k = map(lambda m: rearrange(m, "b l (a p) -> b a l p", a=self.num_head), (x, q, k))
-        q, k = self.apply_rope(q, k, **kwargs)
         return x, q, k
 
     def forward(self, hidden_states, cache: AttentionCache=None, **kwargs):
         shortcut = hidden_states
         bs, seq_len, _ = hidden_states.shape # (b l p)
         hidden_states = self.input_norm(hidden_states)
-        x, q, k = self.prepare_input(hidden_states, **kwargs)
+        x, q, k = self.prepare_input(hidden_states)
+        x, q, k = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (x, q, k))
+        q, k = self.apply_rope(q, k, **kwargs)
         if cache is not None: # (b a l p)
             cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs, :, cache.seq_start: cache.seq_start + seq_len].copy_(k)
             cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs, :, cache.seq_start: cache.seq_start + seq_len].copy_(x)
@@ -70,7 +69,9 @@ class Attention(Base):
         shortcut = hidden_states
         bs, seq_len, _ = hidden_states.shape # (b l p)
         hidden_states = self.input_norm(hidden_states)
-        x, q, k = self.prepare_input(hidden_states, **kwargs)
+        x, q, k = self.prepare_input(hidden_states)
+        x, q, k = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (x, q, k))
+        q, k = self.apply_rope(q, k, **kwargs)
         kcache, vcache = cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs], cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs]
         kcache[:, :, cache.seq_start: cache.seq_start + seq_len].copy_(k)
         vcache[:, :, cache.seq_start: cache.seq_start + seq_len].copy_(x)
