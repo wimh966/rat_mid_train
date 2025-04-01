@@ -83,18 +83,23 @@ class Hybrid:
 
 if __name__ == "__main__":
     config = Config2()
-    seq_list = [4096, 8192, 16384, 32768]
-    bs_list = [8, 4, 2, 1]
-    for i in range(4):
-        model = Hybrid(bs_list[i], seq_list[i], 512, config)
-        train_ms = model.bench_train()
-        print("seq: {}, bs:{}, time: {:.2f}".format(seq_list[i], bs_list[i], train_ms))
-        # context_ms = model.bench_context()
-        # print("seq: {}, bs:{}, time: {:.2f}".format(seq_list[i], bs_list[i], context_ms))
-    # seq_len = 65536
-    # bs = 4
-    # model = Hybrid(bs, seq_len, 512, config)
-    # train_ms = model.bench_train()
-    # context_ms = model.bench_context()
-    # gen_ms = model.bench_gen()
-    # print("train: {:.2f}, context: {:.2f}, gen: {:.4f}".format(train_ms, context_ms, gen_ms))
+    seq_list = [4096, 8192, 16384, 32768, 65536, 131072, 262144]
+    # bs_list = [64, 32, 16, 8, 4, 2, 1]
+    # for i in range(7):
+    #     print("seq: {}, bs: {}".format(seq_list[i], bs_list[i]))
+    #     model = Hybrid(bs_list[i], seq_list[i], 16, config)
+    #     train_ms = model.bench_train()
+    #     context_ms = model.bench_context()
+    #     gen_ms = model.bench_gen()
+    #     print("train: {:.2f}, context: {:.2f}, gen: {:.4f}".format(train_ms, context_ms, gen_ms))
+    bs_gen_list = [64, 128, 256, 512, 1024, 4096]
+    for seq in seq_list:
+        result = []
+        for bs in bs_gen_list:
+            model = Hybrid(bs, seq, 2048, config)
+            try:
+                gen_ms = model.bench_gen()
+                result.append(str(round(gen_ms, 2)))
+            except Exception as e:
+                result.append("OOM")
+        print(f"seq: {seq}, bs: {'/'.join(result)}")
