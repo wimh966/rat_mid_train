@@ -57,6 +57,7 @@ class Hybrid:
         torch.cuda.manual_seed(seed)
         inp = (torch.randn(self.bs, self.seq_len, self.config.d_model) * 0.02).cuda()
         model, rope, cache = self.build(return_cache=True)
+        model.eval()
         cache.seq_start = 0
         cache.bs_start = 0
         cache.chunk_start = 0
@@ -71,6 +72,7 @@ class Hybrid:
         torch.cuda.manual_seed(seed) # just test the last one, should be enough
         inp = (torch.randn(self.bs, 1, self.config.d_model) * 0.02).cuda()
         model, rope, cache = self.build(return_cache=True)
+        model.eval()
         cache.seq_start = self.seq_len - 1
         cache.bs_start = 0
         cache.chunk_start = (self.seq_len - 1) // self.chunk_size

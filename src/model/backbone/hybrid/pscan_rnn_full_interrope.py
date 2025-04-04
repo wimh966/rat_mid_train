@@ -126,7 +126,7 @@ class HybridPscanRNNFullInterRoPE(Base):
         attn_out = F.scaled_dot_product_attention(q,
                                                   kcache[:, :, :cache.chunk_start + 1],
                                                   vcache[:, :, :cache.chunk_start + 1],
-                                                  is_causal=False).reshape(bs, seq_len, self.d_model)
+                                                  is_causal=False).transpose(1, 2).reshape(bs, seq_len, self.d_model)
         final_out = self.prepare_output(attn_out, z) + shortcut
         return final_out
 
@@ -142,5 +142,5 @@ class HybridPscanRNNFullInterRoPE(Base):
         return (
             model_config._name_
             + "l"
-            + f"{model_config.chunk_size}" + "flex"
+            + f"{model_config.chunk_size}" + "flexnew"
         )

@@ -61,7 +61,7 @@ class Attention(Base):
         if cache is not None: # (b a l p)
             cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs, :, cache.seq_start: cache.seq_start + seq_len].copy_(k)
             cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs, :, cache.seq_start: cache.seq_start + seq_len].copy_(x)
-        attn_out = F.scaled_dot_product_attention(q, k, x, is_causal=True).reshape(bs, seq_len, self.d_model)
+        attn_out = F.scaled_dot_product_attention(q, k, x, is_causal=True).transpose(1, 2).reshape(bs, seq_len, self.d_model)
         final_out = self.out_proj(attn_out) + shortcut
         return final_out
 
@@ -78,7 +78,7 @@ class Attention(Base):
         attn_out = F.scaled_dot_product_attention(q,
                                                   kcache[:, :, :cache.seq_start + seq_len],
                                                   vcache[:, :, :cache.seq_start + seq_len],
-                                                  is_causal=False).reshape(bs, seq_len, self.d_model)
+                                                  is_causal=False).transpose(1, 2).reshape(bs, seq_len, self.d_model)
         final_out = self.out_proj(attn_out) + shortcut
         return final_out
 
