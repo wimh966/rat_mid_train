@@ -3,6 +3,8 @@
 import torch
 from typing import Optional, List, Tuple
 import torch.nn as nn
+import functools
+from torch.distributed.fsdp.wrap import transformer_auto_wrap_policy
 import torch.nn.functional as F
 from einops import rearrange
 from omegaconf import ListConfig
@@ -95,9 +97,17 @@ class LMTask(BaseTask):
         labels = labels.view(-1)
         return self.loss(preds, labels)
 
+    def get_fsdp_plicy(self,):
+        auto_wrap_policy = functools.partial(
+            transformer_auto_wrap_policy,
+            transformer_layer_cls=self.backbone.get_fsdp_policy(),
+        )
+        return auto_wrap_policy
+
     @property
     def nparams(self, ):
         return self.embedding.nparams + self.backbone.nparams + self.head.nparams - (self.head.vocab_head.weight.numel() if self.tie_embedding else 0)
 
     def nflops(self, bs, seq_len):
         return self.embedding.nflops(bs, seq_len) + self.backbone.nflops(bs, seq_len) + self.head.nflops(bs, seq_len)
+

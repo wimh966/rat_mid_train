@@ -1,4 +1,5 @@
 import torch
+from easydict import EasyDict
 from ..task.task import LMTask
 from ..model.embedding.embedding import LMEmbedding
 from ..model.head.head import LMHead
@@ -117,6 +118,7 @@ def convert_from_sequence_models(task: LMTask, pretrained_path):
 
 
 def convert(task, pretrained_path):
+    torch.serialization.add_safe_globals([EasyDict])
     if not isinstance(task, LMTask):
         raise NotImplementedError
     if "opt" in pretrained_path:

@@ -149,7 +149,7 @@ class Trainer:
         # Normal parameters
         all_params = list(self.task.parameters())
         self.optimizer = util_config.instantiate(optimizer_registry, self.config.optim.optimizer, all_params)
-        if self.config.optim.lr_scheduler._name_ == "cosine":
+        if self.config.optim.lr_scheduler._name_ in ["cosine", "constant"]:
             self.config.optim.lr_scheduler.T_max = self.max_step
 
         self.lr_scheduler = util_config.instantiate(lr_scheduler_registry, self.config.optim.lr_scheduler, optimizer=self.optimizer) if self.max_step != 0 else None

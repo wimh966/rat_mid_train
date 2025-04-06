@@ -1,0 +1,3 @@
+_name_: constant
+warmup_iter: 0.02
+T_max: 1000

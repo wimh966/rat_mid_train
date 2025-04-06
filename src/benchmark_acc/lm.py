@@ -13,6 +13,7 @@ project_root = os.path.dirname(
 print(project_root)
 sys.path.insert(0, project_root)
 from src.trainer.lm_trainer import LMTrainer
+from src.trainer.lm_fsdp_trainer import LMFSDPTrainer
 from src.utils.registry import get_all_registries
 
 registries = get_all_registries()
@@ -35,7 +36,7 @@ def main(config):
     if config.trainer.test_speed:
         assert config.wandb_use is False
         gpu_id = int(os.getenv("RANK", -1))
-        trainer = LMTrainer(config)
+        trainer = LMFSDPTrainer(config) if hasattr(config.trainer, "fsdp") else LMTrainer(config)
         trainer.speed()
         return
     lr_list = config.optim.optimizer.lr
@@ -49,7 +50,7 @@ def main(config):
             config.optim.optimizer.lr = lr
             config.optim.optimizer.weight_decay = wd
             gpu_id = int(os.getenv("RANK", -1))
-            trainer = LMTrainer(config)
+            trainer = LMFSDPTrainer(config) if hasattr(config.trainer, "fsdp") else LMTrainer(config)
             trainer.train()
             if gpu_id != -1:
                 dist.barrier()
