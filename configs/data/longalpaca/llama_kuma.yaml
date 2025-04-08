@@ -1,0 +1,29 @@
+_name_: longalpaca_llama
+seq_len: 4096
+num_bytes: 2
+vocab_size: 32000
+ignore_input_index: 2
+batch_size: 1
+global_batch_size: 1
+train: 
+  _name_: sft_random
+  tokenized_input_path: /claire-rcp-scratch/shared/xwei/dataset/longalpaca/llama-${..seq_len}-inputs.bin
+  tokenized_label_path: /claire-rcp-scratch/shared/xwei/dataset/longalpaca/llama-${..seq_len}-labels.bin
+  num_bytes: ${..num_bytes}
+  batch_size: ${..batch_size}
+  global_batch_size: ${..global_batch_size}
+  seq_len: ${..seq_len}
+  vocab_size: ${..vocab_size}
+  limit_tokens: ${eval:"12000*${..seq_len}*3"}
+  seed: 0
+val:
+  _name_: lm_ordered
+  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/pg19/llama-test.bin"
+  batch_size: ${..batch_size}
+  global_batch_size: ${..global_batch_size}
+  seq_len: ${..seq_len}
+  num_bytes: ${..num_bytes}
+  vocab_size: ${..vocab_size}
+  ignore_input_index: ${..ignore_input_index}
+  limit_tokens: -1
+
