@@ -100,9 +100,6 @@ class SequenceBackbone(Base):
     def nflops(self, bs, seq_len):
         return (self.layers[0].seq_layer.nflops(bs, seq_len) + self.layers[0].hidden_layer.nflops(bs * seq_len)) * self.num_layers
 
-    def get_fsdp_policy(self, ):
-        return {SequenceBlock}
-
     @property
     def nparams(self):
         return (self.layers[0].seq_layer.nparams + self.layers[0].hidden_layer.nparams) * self.num_layers

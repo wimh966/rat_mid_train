@@ -33,8 +33,8 @@ class SFTRandomDataloader:
         self.global_batch_size = global_batch_size
         self.seq_len = seq_len
         self.seed = seed
-        self.gpu_id = int(os.getenv("RANK", -1))
-        ngpus = dist.get_world_size() if self.gpu_id != -1 else 1
+        self.gpu_id = kwargs["dp_rank"] if "dp_rank" in kwargs else int(os.getenv("RANK", -1))
+        ngpus = kwargs["dp_degree"] if "dp_degree" in kwargs else dist.get_world_size()
         assert self.global_batch_size % (ngpus * self.batch_size) == 0, "global batch size is for all gpus"
         arr = np.memmap(self.tokenized_input_path, dtype=bytes2datatype.get(self.num_bytes), mode="r")
         limit_tokens = len(arr) if limit_tokens == -1 else limit_tokens

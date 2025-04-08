@@ -13,8 +13,8 @@ defaults:
   - _self_
 
 data:
-  global_batch_size: 32
-  batch_size: 2
+  global_batch_size: 64
+  batch_size: 1
   seq_len: 4096
 
 optim:
@@ -48,8 +48,8 @@ trainer:
   global_batch_size: ${data.global_batch_size}
   gradient_clipping: 1.0
   max_epoch: 1
-  load_checkpoint: true
-  save_checkpoint: true
+  load_checkpoint: false
+  save_checkpoint: false
   log_interval: 20
   eval_when_log: false
   dtype: bfloat16

@@ -4,17 +4,15 @@ import glob
 import time
 from tqdm import tqdm
 import wandb
-import shutil
 import numpy as np
 import functools
 import torch
-import torch.nn as nn
-from torch.distributed.fsdp import FullyShardedDataParallel as FSDP
-from torch.distributed.fsdp import FullStateDictConfig, StateDictType, ShardingStrategy
+from torch.distributed.tensor import DTensor
 from easydict import EasyDict
 from omegaconf import OmegaConf
+from torch.distributed.device_mesh import DeviceMesh
+from torch.distributed.checkpoint.state_dict import get_state_dict, set_state_dict, set_optimizer_state_dict, set_model_state_dict, StateDictOptions
 import torch.distributed as dist
-import torch.profiler as tp
 from ..utils import config as util_config
 from ..utils import convert_load_ckpt
 from ..utils.registry import (
@@ -22,9 +20,10 @@ from ..utils.registry import (
     task_registry,
     lr_scheduler_registry,
     optimizer_registry,
-    metric_registry
+    paralleltask_registry,
 )
 from ..task.task import BaseTask
+from ..task.parallel.parallel_dims import ParallelDims
 name2torchdtype = {
     "float32": torch.float32,
     "float16": torch.float16,
@@ -46,53 +45,58 @@ class WandbLog:
         wandb.log(item)
 
 
-class FSDPTrainer:
+class ShardTrainer:
 
     task: BaseTask
 
     def __init__(self, config):
-        # set gpu
-        self.gpu_id = int(os.getenv("RANK", -1))  # gpu_id means global rank
-        assert self.gpu_id != -1, "we only support torchrun in job submission"
-        self.local_rank = int(os.getenv("LOCAL_RANK", -1))
-        self.device = (
-            torch.device("cuda", self.local_rank)
-            if self.local_rank != -1
-            else torch.device("cuda")
-        )
-        self.ngpus = dist.get_world_size() if self.gpu_id != -1 else 1
-        print("The device is {} out of {}".format(self.gpu_id, self.ngpus))
-        # set seed
-        self.set_seed(config.trainer.seed)
-
-        # dataloader, epoch, step
+        # set config
         self.config = EasyDict(OmegaConf.to_container(config, resolve=True, throw_on_missing=True))
         self.train_dtype = name2torchdtype.get(self.config.trainer.dtype)
+        # set gpu, config, and steps
+        self.gpu_id, self.local_rank = int(os.getenv("RANK", -1)), int(os.getenv("LOCAL_RANK", -1))
+        self.device = torch.device("cuda", self.local_rank)
+        self.ngpus = dist.get_world_size() if self.gpu_id != -1 else 1
+        print("The device is {} out of {}".format(self.gpu_id, self.ngpus))
+        self.parallel_dims = ParallelDims(
+            dp_shard=self.config.trainer.parallel.dp_shard_degree,
+            dp_replicate=self.config.trainer.parallel.dp_replicate_degree,
+            tp=self.config.trainer.parallel.tp_degree,
+            world_size=self.ngpus,
+            enable_loss_parallel=not self.config.trainer.parallel.disable_loss_parallel,
+        )
+        self.world_mesh = self.parallel_dims.build_mesh(device_type="cuda")
+        if self.parallel_dims.dp_enabled:
+            dp_mesh = self.world_mesh["dp"]
+            self.dp_degree, self.dp_rank = dp_mesh.size(), dp_mesh.get_local_rank()
+        else:
+            self.dp_degree, self.dp_rank = 1, 0
 
+        self.build_dataloader()
         self.step = -1
         self.max_epoch = self.config.trainer.max_epoch
         self.global_batch_size = self.config.trainer.global_batch_size
-        assert (self.global_batch_size % (self.ngpus * self.config.data.batch_size) == 0)
-        self.gradient_accumulation_steps = self.global_batch_size // (self.ngpus * self.config.data.batch_size)
-        self.build_dataloader()
+        assert (self.global_batch_size % (self.dp_degree * self.config.data.batch_size) == 0)
+        self.gradient_accumulation_steps = self.global_batch_size // (self.dp_degree * self.config.data.batch_size)
         self.max_step = self.max_epoch * len(self.train_loader) // self.gradient_accumulation_steps # before optimizers
+
         self.set_load_save()
+        self.set_seed(config.trainer.seed)
         self.build_task()
-        self.print_info()
-        # load checkpoint and consider ddp
-        self.resume_kwargs = self.load_checkpoint()
-        if self.gpu_id != -1:
-            self.task_wrapper = FSDP(self.task,
-                                     auto_wrap_policy=self.task.get_fsdp_plicy(),
-                                     sharding_strategy=ShardingStrategy(self.config.trainer.fsdp.sharding_strategy),
-                                     device_id=torch.cuda.current_device(),
-                                     use_orig_params=True,
-            )
-            if self.config.trainer.torch_compile:
-                self.task_wrapper = torch.compile(self.task_wrapper)
-            print("FSDP module is {}".format(self.task_wrapper))
+        # apply PT-D Tensor Parallel, activation checkpointing, torch.compile, Data Parallel
+        self.task_wrapper = util_config.instantiate(
+            paralleltask_registry,
+            config={"_name_": self.config.trainer.parallel.pop("_name_")},
+            model=self.task,
+            world_mesh=self.world_mesh,
+            parallel_dims=self.parallel_dims,
+            job_config=self.config.trainer.parallel
+        )
         self.build_optimizers()
+        self.load_checkpoint()
         self.set_logging()
+        self.print_info()
+        dist.barrier()
 
     def set_seed(self, seed):
         random.seed(seed)
@@ -101,12 +105,12 @@ class FSDPTrainer:
         torch.manual_seed(seed)
         torch.cuda.manual_seed(seed)
         torch.cuda.manual_seed_all(seed)  # if you are using multi-GPU.
+        torch.use_deterministic_algorithms(True)
         torch.backends.cudnn.benchmark = False
         torch.backends.cudnn.deterministic = True
+        os.environ["CUBLAS_WORKSPACE_CONFIG"] = ":4096:8"
 
-    def set_logging(
-        self,
-    ):
+    def set_logging(self,):
         # set logging
         self.log_interval = getattr(self.config.trainer, "log_interval", False)
         self.logging_metrics = {"train_loss": 0.0, "val_loss": 0.0, "step": 0, "lr": 0.0, "fwd+bwd": 0.0}
@@ -139,8 +143,8 @@ class FSDPTrainer:
             os.makedirs(self.save_dir)
 
     def build_dataloader(self):
-        self.train_loader = util_config.instantiate(registry=data_registry, config=self.config.data.train)
-        self.val_loader = util_config.instantiate(registry=data_registry, config=self.config.data.val)
+        self.train_loader = util_config.instantiate(registry=data_registry, config=self.config.data.train, dp_degree=self.dp_degree, dp_rank=self.dp_rank)
+        self.val_loader = util_config.instantiate(registry=data_registry, config=self.config.data.val, dp_degree=self.dp_degree, dp_rank=self.dp_rank)
 
     def build_task(self,):
         self.task = (util_config.instantiate(task_registry,
@@ -164,7 +168,7 @@ class FSDPTrainer:
         if self.gpu_id not in [-1, 0]:
             return
         if type == "init":
-            print("the model size is {:.2f}M".format(sum([w.numel() for w in self.task.parameters()]) / 10 ** 6))
+            print("the model size is {:.2f}M".format(sum([w.numel() for w in self.task_wrapper.parameters()]) / 10 ** 6))
             print("the config is {}".format(self.config))
             print("the length of train loader is {}".format(len(self.train_loader)))
             print("the length of val loader is {}".format(len(self.val_loader)))
@@ -183,28 +187,22 @@ class FSDPTrainer:
         # save checkpoint by step
         if not self.is_save_checkpoint:
             return
-        if ((self.step + 1) % self.save_interval == 0 or self.step + 1 == self.max_step) and self.gpu_id in [-1, 0]:
+        if (self.step + 1) % self.save_interval == 0 or self.step + 1 == self.max_step:
             ckpt_path = os.path.join(self.save_dir, f"{self.step}.pth")
-            cfg = FullStateDictConfig(rank0_only=True)
-            with FSDP.state_dict_type(self.task_wrapper, StateDictType.FULL_STATE_DICT, cfg):
-                state = self.task_wrapper.state_dict()
-            optim_state = FSDP.optim_state_dict(self.task_wrapper, self.optimizer)
-            new_state = {}
-            for k, v in state.items():
-                new_state[k.replace("_orig_mod.", "")] = v
+            msd, osd = get_state_dict(self.task_wrapper, self.optimizer)
             ckpt = {
-                "task": new_state,
+                "task": msd,
                 "config": self.config,
-                "params": self.task.nparams,
                 "step": self.step,
-                "optimizer": optim_state,
+                "optimizer": osd,
                 "lr_scheduler": self.lr_scheduler.state_dict(),
                 "resume_kwargs": resume_kwargs,
             }
-            torch.save(ckpt, ckpt_path)
+            if self.gpu_id == 0:
+                torch.save(ckpt, ckpt_path)
         dist.barrier()
 
-    def load_checkpoint(self):
+    def load_checkpoint(self): # TODO: distributed load, now load before device mesh
         if not self.is_load_checkpoint:
             return {}
 
@@ -217,8 +215,7 @@ class FSDPTrainer:
             print("load checkpoint from {}".format(latest_checkpoint))
             torch.serialization.add_safe_globals([EasyDict]) 
             ckpt = torch.load(latest_checkpoint, map_location=self.device)
-            self.task.load_state_dict(ckpt["task"])
-            self.optimizer.load_state_dict(ckpt["optimizer"])
+            set_state_dict(self.task_wrapper, self.optimizer, optim_state_dict=ckpt["optimizer"], model_state_dict=ckpt["task"])
             self.lr_scheduler.load_state_dict(ckpt["lr_scheduler"])
             self.step = ckpt["step"]
             return ckpt["resume_kwargs"]
@@ -229,6 +226,17 @@ class FSDPTrainer:
 
     def validate(self, ):
         pass
+
+    @torch.no_grad()
+    def cac_gradient_clipping(self, ):
+        if self.gradient_clipping is False:
+            return
+        parameters = self.task_wrapper.parameters()
+        grads = [p.grad for p in parameters if p.grad is not None]
+        total_norm = torch.nn.utils.get_total_norm(grads, foreach=True)
+        if isinstance(total_norm, DTensor):
+            total_norm = total_norm.full_tensor()
+        torch.nn.utils.clip_grads_with_norm_(parameters, total_norm=total_norm, max_norm=self.gradient_clipping, foreach=True)
 
     def train(self, ):
         if self.step >= self.max_step - 1:
@@ -263,8 +271,7 @@ class FSDPTrainer:
                 train_loss = train_loss + loss.item()
                 loss.backward()
             # finish the step
-            if self.gradient_clipping is not False:
-                self.task_wrapper.clip_grad_norm_(self.gradient_clipping)
+            self.cac_gradient_clipping()
 
             self.optimizer.step()
             self.lr_scheduler.step()

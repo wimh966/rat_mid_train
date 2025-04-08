@@ -35,8 +35,8 @@ class LMOrderedDataloader:  # ensure that we only iterate it just once. Otherwis
         self.drop_last = drop_last
         # split samples here
         assert self.drop_last is True, "drop_last=True has not been implemented"
-        self.gpu_id = int(os.getenv("RANK", -1))
-        ngpus = dist.get_world_size() if self.gpu_id != -1 else 1
+        self.gpu_id = kwargs["dp_rank"] if "dp_rank" in kwargs else int(os.getenv("RANK", -1))
+        ngpus = kwargs["dp_degree"] if "dp_degree" in kwargs else dist.get_world_size()
         assert self.global_batch_size % (ngpus * self.batch_size) == 0, "global batch size is for all gpus"
         arr = np.memmap(self.tokenized_file_path, dtype=bytes2datatype.get(self.num_bytes), mode="r")
         limit_tokens = len(arr) - 1 if limit_tokens == -1 else limit_tokens
@@ -98,8 +98,8 @@ class LMRandomDataloader:
         self.seed = seed
         self.drop_last = drop_last
         assert self.drop_last is True, "drop_last=False has not been implemented"
-        self.gpu_id = int(os.getenv("RANK", -1))
-        ngpus = dist.get_world_size() if self.gpu_id != -1 else 1
+        self.gpu_id = kwargs["dp_rank"] if "dp_rank" in kwargs else int(os.getenv("RANK", -1))
+        ngpus = kwargs["dp_degree"] if "dp_degree" in kwargs else dist.get_world_size()
         assert self.global_batch_size % (ngpus * self.batch_size) == 0, "global batch size is for all gpus"
 
         arr = np.memmap(self.tokenized_file_path, dtype=bytes2datatype.get(self.num_bytes), mode="r")

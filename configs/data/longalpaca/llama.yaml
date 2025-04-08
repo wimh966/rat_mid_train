@@ -14,7 +14,7 @@ train:
   global_batch_size: ${..global_batch_size}
   seq_len: ${..seq_len}
   vocab_size: ${..vocab_size}
-  limit_tokens: ${eval:"12000*4096*3"}
+  limit_tokens: ${eval:"12000*${..seq_len}*3"}
   seed: 0
 val:
   _name_: lm_ordered

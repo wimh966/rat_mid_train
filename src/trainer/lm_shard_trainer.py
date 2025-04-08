@@ -7,7 +7,7 @@ from collections import defaultdict
 from typing import Union
 import torch.distributed as dist
 from torchmetrics.text import Perplexity
-from . import fsdp_trainer
+from . import shard_trainer
 from ..data.lm_dataloader import LMOrderedDataloader, LMRandomDataloader
 from ..utils import config as util_config
 from ..utils.registry import (
@@ -17,14 +17,16 @@ from ..utils.registry import (
     optimizer_registry,
 )
 from ..task.task import LMTask
+from . import dist_util
 
 
-class LMFSDPTrainer(fsdp_trainer.FSDPTrainer):
+class LMShardTrainer(shard_trainer.ShardTrainer):
     task: LMTask
 
     def __init__(self, config):
         super().__init__(config)
         assert self.config.task._name_ == "lm"
+        assert self.config.task.metric._name_ == "ppl", "don't support only dp reduce for other metrics"
 
     def forward(self, input_ids, labels):
         with torch.amp.autocast("cuda", enabled=True, dtype=self.train_dtype):
@@ -37,21 +39,20 @@ class LMFSDPTrainer(fsdp_trainer.FSDPTrainer):
         self.task_wrapper.eval()
         ddp_loss = torch.tensor(0.0).to(self.device)
         ddp_samples = torch.tensor(0.0).to(self.device)
-        self.task.metric.reset()
         for i, (inputs, labels, *extra_args) in enumerate(self.val_loader):
             inputs = inputs.to("cuda", non_blocking=True)
             labels = labels.to("cuda", non_blocking=True)
             loss, preds = self.forward(inputs, labels)
             cnt = (labels != self.config.task.ignore_index).sum().item()
-            ddp_loss += loss * cnt
+            ddp_loss += loss.detach() * cnt
             ddp_samples += cnt
-            self.task.metric(preds, labels)
+        if self.parallel_dims.dp_replicate_enabled or self.parallel_dims.dp_shard_enabled:
+            dist_util.dist_sum(ddp_loss, self.world_mesh["dp"])
+            dist_util.dist_sum(ddp_samples, self.world_mesh["dp"])
 
-        dist.all_reduce(ddp_loss, op=dist.ReduceOp.SUM)
-        dist.all_reduce(ddp_samples, op=dist.ReduceOp.SUM)
         val_loss = (ddp_loss / ddp_samples).item()
-        val_metric = self.task.metric.compute()
-        return val_loss, val_metric.item()
+        val_metric = math.exp(val_loss)
+        return val_loss, val_metric
 
     def print_info(self, type="init"):
         if self.gpu_id not in [-1, 0]:

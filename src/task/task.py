@@ -92,17 +92,11 @@ class LMTask(BaseTask):
         final_out = self.head.step(backbone_out)
         return final_out
 
+    @torch.compile
     def get_loss(self, preds, labels):
         preds = preds.view(-1, preds.shape[-1])
         labels = labels.view(-1)
         return self.loss(preds, labels)
-
-    def get_fsdp_plicy(self,):
-        auto_wrap_policy = functools.partial(
-            transformer_auto_wrap_policy,
-            transformer_layer_cls=self.backbone.get_fsdp_policy(),
-        )
-        return auto_wrap_policy
 
     @property
     def nparams(self, ):

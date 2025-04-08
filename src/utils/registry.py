@@ -39,6 +39,7 @@ layer_registry = Registry()
 init_registry = Registry()
 
 task_registry = Registry()
+paralleltask_registry = Registry()
 metric_registry = Registry()
 
 # nn registry
@@ -67,4 +68,5 @@ def get_all_registries():
         optimizer_registry,
         lr_scheduler_registry,
         pe_registry,
+        paralleltask_registry,
     ]

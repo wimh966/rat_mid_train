@@ -7,15 +7,12 @@ import torch.distributed as dist
 from omegaconf import OmegaConf
 from omegaconf.listconfig import ListConfig
 
-project_root = os.path.dirname(
-    os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-)
+project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 print(project_root)
 sys.path.insert(0, project_root)
 from src.trainer.lm_trainer import LMTrainer
-from src.trainer.lm_fsdp_trainer import LMFSDPTrainer
+from src.trainer.lm_shard_trainer import LMShardTrainer
 from src.utils.registry import get_all_registries
-
 registries = get_all_registries()
 import src.model
 import src.task
@@ -36,7 +33,7 @@ def main(config):
     if config.trainer.test_speed:
         assert config.wandb_use is False
         gpu_id = int(os.getenv("RANK", -1))
-        trainer = LMFSDPTrainer(config) if hasattr(config.trainer, "fsdp") else LMTrainer(config)
+        trainer = LMShardTrainer(config) if hasattr(config.trainer, "parallel") else LMTrainer(config)
         trainer.speed()
         return
     lr_list = config.optim.optimizer.lr
@@ -50,10 +47,9 @@ def main(config):
             config.optim.optimizer.lr = lr
             config.optim.optimizer.weight_decay = wd
             gpu_id = int(os.getenv("RANK", -1))
-            trainer = LMFSDPTrainer(config) if hasattr(config.trainer, "fsdp") else LMTrainer(config)
+            trainer = LMShardTrainer(config) if hasattr(config.trainer, "parallel") else LMTrainer(config)
             trainer.train()
-            if gpu_id != -1:
-                dist.barrier()
+            dist.barrier()
             print("Finish Training!")
             print("Begin to validate!")
             loss, val_metric = trainer.validate()
@@ -80,5 +76,4 @@ if __name__ == "__main__":
     if gpu_id != -1:
         torch.cuda.set_device(local_rank)
         dist.init_process_group(backend="nccl", world_size=world_size, rank=gpu_id, init_method="env://")
-
     main()
