@@ -73,7 +73,7 @@ if __name__ == "__main__":
     gpu_id = int(os.getenv("RANK", -1))
     world_size = int(os.getenv("WORLD_SIZE", 1))
     local_rank = int(os.getenv("LOCAL_RANK", -1))
-    if gpu_id != -1:
-        torch.cuda.set_device(local_rank)
-        dist.init_process_group(backend="nccl", world_size=world_size, rank=gpu_id, init_method="env://")
+    torch.cuda.set_device(local_rank)
+    dist.init_process_group(backend="nccl", world_size=world_size, rank=gpu_id, init_method="env://")
     main()
+    dist.destroy_process_group()

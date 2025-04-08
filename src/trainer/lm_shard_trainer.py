@@ -17,7 +17,6 @@ from ..utils.registry import (
     optimizer_registry,
 )
 from ..task.task import LMTask
-from . import dist_util
 
 
 class LMShardTrainer(shard_trainer.ShardTrainer):
@@ -46,9 +45,9 @@ class LMShardTrainer(shard_trainer.ShardTrainer):
             cnt = (labels != self.config.task.ignore_index).sum().item()
             ddp_loss += loss.detach() * cnt
             ddp_samples += cnt
-        if self.parallel_dims.dp_replicate_enabled or self.parallel_dims.dp_shard_enabled:
-            dist_util.dist_sum(ddp_loss, self.world_mesh["dp"])
-            dist_util.dist_sum(ddp_samples, self.world_mesh["dp"])
+        if self.parallel_dims.dp_enabled:
+            dist.all_reduce(ddp_loss, op=dist.ReduceOp.SUM, group=self.world_mesh["dp"].get_group())
+            dist.all_reduce(ddp_samples, op=dist.ReduceOp.SUM, group=self.world_mesh["dp"].get_group())
 
         val_loss = (ddp_loss / ddp_samples).item()
         val_metric = math.exp(val_loss)

@@ -125,7 +125,7 @@ def convert(task, pretrained_path):
         convert_from_opt(task, pretrained_path)
     elif "structuredffn" in pretrained_path.lower():
         convert_from_structuredffn(task, pretrained_path)
-    elif "sequence_models" in pretrained_path:
+    elif "sequence_model" in pretrained_path:
         convert_from_sequence_models(task, pretrained_path)
     else:
         raise NotImplementedError
