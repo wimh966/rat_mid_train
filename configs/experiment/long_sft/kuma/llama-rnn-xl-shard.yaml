@@ -13,17 +13,17 @@ defaults:
   - _self_
 
 data:
-  global_batch_size: 256
+  global_batch_size: 128
   batch_size: 1
-  seq_len: 4096
+  seq_len: 16384
 
 optim:
   optimizer:
-    lr: 2.0e-5
+    lr: 3.0e-5
     weight_decay: 0.0
     betas: [0.9,0.999]
   lr_scheduler:
-    warmup_iter: 0.02
+    warmup_iter: 0.0
 
 wandb:
   job_type: long_sft_llama
@@ -47,10 +47,11 @@ task:
 trainer:
   global_batch_size: ${data.global_batch_size}
   gradient_clipping: 1.0
-  max_epoch: 1
-  load_checkpoint: false
-  save_checkpoint: false
-  log_interval: 20
+  max_epoch: 2
+  load_checkpoint: true
+  save_checkpoint: true
+  save_interval: 0.1
+  log_interval: 50
   eval_when_log: false
   dtype: bfloat16
   torch_compile: true
