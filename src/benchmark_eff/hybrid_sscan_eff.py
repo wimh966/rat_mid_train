@@ -14,7 +14,7 @@ import src.data
 for registry in registries:
     registry._is_register = False
 
-from src.model.backbone.hybrid import HybridPscanRNNFullInterRoPE
+from src.model.backbone.hybrid import HybridSscanRNNFullInterRoPE
 from src.model.embedding.rope import IntraAbInterRoPE
 from src.model.backbone.cache import HybridRNNCache
 from config import *
@@ -31,7 +31,7 @@ class Hybrid:
         self.dtype = dtype
 
     def build(self, return_cache=False):
-        hybrid = HybridPscanRNNFullInterRoPE(**self.config, ngroups=2, chunk_size=self.chunk_size, layer_id=0).cuda()
+        hybrid = HybridSscanRNNFullInterRoPE(**self.config, ngroups=2, chunk_size=self.chunk_size, layer_id=0).cuda()
         rope = IntraAbInterRoPE(dim=self.config.d_model, rope_dim=self.config.d_head, 
                                 max_chunk_size=self.chunk_size, chunk_size=self.chunk_size,
                                 max_num_chunk=self.max_num_chunk, base=10000, device="cuda")
@@ -86,22 +86,23 @@ class Hybrid:
 if __name__ == "__main__":
     config = Config2()
     seq_list = [4096, 8192, 16384, 32768, 65536, 131072, 262144]
-    # bs_list = [64, 32, 16, 8, 4, 2, 1]
-    # for i in range(7):
-    #     print("seq: {}, bs: {}".format(seq_list[i], bs_list[i]))
-    #     model = Hybrid(bs_list[i], seq_list[i], 16, config)
-    #     train_ms = model.bench_train()
-    #     context_ms = model.bench_context()
-    #     gen_ms = model.bench_gen()
-    #     print("train: {:.2f}, context: {:.2f}, gen: {:.4f}".format(train_ms, context_ms, gen_ms))
-    bs_gen_list = [64, 128, 256, 512, 1024, 4096]
-    for seq in seq_list:
-        result = []
-        for bs in bs_gen_list:
-            model = Hybrid(bs, seq, 2048, config)
-            try:
-                gen_ms = model.bench_gen()
-                result.append(str(round(gen_ms, 2)))
-            except Exception as e:
-                result.append("OOM")
-        print(f"seq: {seq}, bs: {'/'.join(result)}")
+    bs_list = [64, 32, 16, 8, 4, 2, 1]
+    for i in range(7):
+        print("seq: {}, bs: {}".format(seq_list[i], bs_list[i]))
+        model = Hybrid(bs_list[i], seq_list[i], 16, config)
+        # train_ms = model.bench_train()
+        train_ms = 0
+        context_ms = model.bench_context()
+        gen_ms = model.bench_gen()
+        print("train: {:.2f}, context: {:.2f}, gen: {:.4f}".format(train_ms, context_ms, gen_ms))
+    # bs_gen_list = [64, 128, 256, 512, 1024, 4096]
+    # for seq in seq_list:
+    #     result = []
+    #     for bs in bs_gen_list:
+    #         model = Hybrid(bs, seq, 2048, config)
+    #         try:
+    #             gen_ms = model.bench_gen()
+    #             result.append(str(round(gen_ms, 2)))
+    #         except Exception as e:
+    #             result.append("OOM")
+    #     print(f"seq: {seq}, bs: {'/'.join(result)}")

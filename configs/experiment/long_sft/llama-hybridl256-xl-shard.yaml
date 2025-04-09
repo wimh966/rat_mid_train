@@ -48,7 +48,7 @@ task:
 trainer:
   global_batch_size: ${data.global_batch_size}
   gradient_clipping: 1.0
-  max_epoch: 1
+  max_epoch: 2
   load_checkpoint: false
   save_checkpoint: false
   log_interval: 20

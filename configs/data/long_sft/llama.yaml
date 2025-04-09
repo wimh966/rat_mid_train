@@ -13,7 +13,7 @@ train:
   global_batch_size: ${..global_batch_size}
   seq_len: ${..seq_len}
   vocab_size: ${..vocab_size}
-  limit_tokens: ${eval:"128000*${..seq_len}*2"}
+  limit_tokens: ${eval:"128000*${..seq_len}*1"}
   seed: 0
 val:
   _name_: sft_ordered
