@@ -4,7 +4,7 @@ num_bytes: 2
 vocab_size: 32000
 batch_size: 1
 global_batch_size: 1
-train: 
+train:
   _name_: sft_ordered
   tokenized_input_path: /scratch/xwei/datasets/long_sft/llama-train-${..seq_len}-inputs.bin
   tokenized_label_path: /scratch/xwei/datasets/long_sft/llama-train-${..seq_len}-labels.bin
@@ -13,7 +13,7 @@ train:
   global_batch_size: ${..global_batch_size}
   seq_len: ${..seq_len}
   vocab_size: ${..vocab_size}
-  limit_tokens: ${eval:"128000*${..seq_len}*1"}
+  limit_tokens: ${eval:"128000*${..seq_len}*2"}
   seed: 0
 val:
   _name_: sft_ordered
