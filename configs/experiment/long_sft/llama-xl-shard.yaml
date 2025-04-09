@@ -13,7 +13,7 @@ defaults:
   - _self_
 
 data:
-  global_batch_size: 64
+  global_batch_size: 256
   batch_size: 1
   seq_len: 4096
 
