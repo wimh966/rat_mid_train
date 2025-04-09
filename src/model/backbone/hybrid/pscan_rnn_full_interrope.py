@@ -6,7 +6,7 @@ from torch.nn.attention import flex_attention as fla
 from ....utils.registry import layer_registry, norm_registry
 from ...base import Base
 from ..util import apply_rotary_pos_emb
-from ...op import pscan, merge_last_token, merge_last_token_naive, merge_last_token_naive_unsafe
+from ...op import ascan, merge_last_token_naive
 from ..cache import HybridRNNCache
 # v, out_proj, ogate, fgate (k, q shared)  Full for RNN ngroups=2 1024 * 64 * 4
 
@@ -80,11 +80,11 @@ class HybridPscanRNNFullInterRoPE(Base):
 
         k = k.repeat(1, 1, self.num_head // self.ngroups)
         q = q.repeat(1, 1, self.num_head // self.ngroups).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
-        x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model).transpose(1, 2), (x, g, k))
-        g = g.repeat(1, 1, 1, 2)
-        intra_xk = pscan(g, ((1.0 - g) * torch.cat([x, k], dim=-1)))
-        intra_x = intra_xk[..., :self.d_model].transpose(1, 2).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
-        intra_k = intra_xk[..., self.d_model:].transpose(1, 2).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
+        x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model), (x, g, k))
+        g = g.repeat(1, 1, 1, 2) # (b c l d)
+        intra_xk = ascan(g, ((1.0 - g) * torch.cat([x, k], dim=-1)))
+        intra_x = intra_xk[..., :self.d_model].reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
+        intra_k = intra_xk[..., self.d_model:].reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         q, intra_k = self.apply_rope(q, intra_k, **kwargs)
         chunk_intra_k = intra_k[..., self.chunk_size - 1: : self.chunk_size, :]
         chunk_intra_x = intra_x[..., self.chunk_size - 1: : self.chunk_size, :]
