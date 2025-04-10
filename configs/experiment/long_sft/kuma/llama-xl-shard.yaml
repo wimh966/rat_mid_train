@@ -50,6 +50,7 @@ trainer:
   max_epoch: 2
   load_checkpoint: true
   save_checkpoint: true
+  save_dir: /scratch/xwei/sequence_model/sft/
   save_interval: 0.1
   log_interval: 50
   eval_when_log: false
