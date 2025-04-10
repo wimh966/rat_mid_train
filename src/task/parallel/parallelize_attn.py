@@ -97,12 +97,12 @@ def apply_tp(
         model,
         tp_mesh,
         {
-            "tok_embeddings": RowwiseParallel(
+            "embedding.wte": RowwiseParallel(
                 input_layouts=Replicate(),
                 output_layouts=Shard(1),
             ),
-            "norm": SequenceParallel(),
-            "output": ColwiseParallel(
+            "backbone.ln": SequenceParallel(),
+            "head.lm_head": ColwiseParallel(
                 input_layouts=Shard(1),
                 output_layouts=Shard(-1) if loss_parallel else Replicate(),
                 use_local_output=not loss_parallel,
@@ -122,23 +122,22 @@ def apply_tp(
     #       Examples can be found at https://github.com/pytorch/torchtitan/pull/437
     for layer_id, transformer_block in model.backbone.layers.named_children():
         layer_plan = {
-            "attention_norm": SequenceParallel(),
-            "attention": prepare_module_input(
-                input_layouts=(Shard(1), None),
-                desired_input_layouts=(Replicate(), None),
+            "seq_norm": SequenceParallel(),
+            "seq_cell": prepare_module_input(
+                input_layouts=(Shard(1), None, None),
+                desired_input_layouts=(Replicate(), None, None),
             ),
-            "attention.wq": colwise_parallel(),
-            "attention.wk": colwise_parallel(),
-            "attention.wv": colwise_parallel(),
-            "attention.wo": rowwise_parallel(output_layouts=Shard(1)),
-            "ffn_norm": SequenceParallel(),
-            "feed_forward": prepare_module_input(
+            "seq_cell.q_proj": colwise_parallel(),
+            "seq_cell.k_proj": colwise_parallel(),
+            "seq_cell.v_proj": colwise_parallel(),
+            "seq_cell.out_proj": rowwise_parallel(output_layouts=Shard(1)),
+            "hidden_norm": SequenceParallel(),
+            "hidden_cell": prepare_module_input(
                 input_layouts=(Shard(1),),
                 desired_input_layouts=(Replicate(),),
             ),
-            "feed_forward.w1": colwise_parallel(),
-            "feed_forward.w2": rowwise_parallel(output_layouts=Shard(1)),
-            "feed_forward.w3": colwise_parallel(),
+            "hidden_cell.fc1": colwise_parallel(),
+            "hidden_cell.fc2": rowwise_parallel(output_layouts=Shard(1)),
         }
 
         parallelize_module(

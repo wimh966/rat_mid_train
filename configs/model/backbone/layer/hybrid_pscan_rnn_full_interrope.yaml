@@ -7,3 +7,4 @@ bias: ${model.backbone.bias}
 ngroups: 2
 init: ${model.backbone.init}
 chunk_size: 64
+ln: ${model.backbone.ln}

@@ -3,3 +3,4 @@ d_model: ${model.backbone.d_model}
 bias: ${model.backbone.bias}
 seq_len: ${data.seq_len}
 init: ${model.backbone.init}
+ln: ${model.backbone.ln}

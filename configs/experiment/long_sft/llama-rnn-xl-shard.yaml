@@ -61,7 +61,7 @@ trainer:
     dp_shard_degree: -1
     dp_replicate_degree: 1
     tp_degree: 1
-    disable_loss_parallel: false
+    disable_loss_parallel: true
     torch_compile: {..torch_compile}
     enable_cpu_offload: false # always false, otherwise there's sth. to be changed in the code. ?backend
     fsdp_reshard_after_forward: default
