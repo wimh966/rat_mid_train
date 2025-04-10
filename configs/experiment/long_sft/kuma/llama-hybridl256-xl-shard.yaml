@@ -8,7 +8,7 @@ defaults:
   - /model/embedding: lm
   - /model/embedding@model.embedding.pe: intraab_interrope
   - /task: lm
-  - /optim/lr_scheduler: constant
+  - /optim/lr_scheduler: cosine
   - /optim/optimizer: adamw
   - _self_
 
@@ -19,11 +19,11 @@ data:
 
 optim:
   optimizer:
-    lr: 1.0e-6
+    lr: 8.0e-5
     weight_decay: 0.1
     betas: [0.9,0.95]
   lr_scheduler:
-    warmup_iter: 0.0
+    warmup_iter: 0.1
 
 wandb:
   job_type: long_sft_llama_new
