@@ -123,30 +123,21 @@ def apply_tp(
     for layer_id, transformer_block in model.backbone.layers.named_children():
         layer_plan = {
             "seq_norm": SequenceParallel(),
-            "seq_cell": prepare_module_input(
-                input_layouts=(Shard(1), None, None),
-                desired_input_layouts=(Replicate(), None, None),
-            ),
-            "seq_cell.q_proj": colwise_parallel(),
-            "seq_cell.k_proj": colwise_parallel(),
-            "seq_cell.v_proj": colwise_parallel(),
-            "seq_cell.out_proj": rowwise_parallel(output_layouts=Shard(1)),
+            "seq_layer.q_proj": colwise_parallel(),
+            "seq_layer.k_proj": colwise_parallel(),
+            "seq_layer.v_proj": colwise_parallel(),
+            "seq_layer.out_proj": rowwise_parallel(output_layouts=Shard(1)),
             "hidden_norm": SequenceParallel(),
-            "hidden_cell": prepare_module_input(
-                input_layouts=(Shard(1),),
-                desired_input_layouts=(Replicate(),),
-            ),
-            "hidden_cell.fc1": colwise_parallel(),
-            "hidden_cell.fc2": rowwise_parallel(output_layouts=Shard(1)),
+            "hidden_layer.fc1": colwise_parallel(),
+            "hidden_layer.fc2": rowwise_parallel(output_layouts=Shard(1)),
         }
-
         parallelize_module(
             module=transformer_block,
             device_mesh=tp_mesh,
             parallelize_plan=layer_plan,
         )
 
-    print(f"Applied Tensor Parallelism to the model")
+    print(f"Applied Tensor Parallelism to the attention model")
 
 
 def apply_compile(model: nn.Module):

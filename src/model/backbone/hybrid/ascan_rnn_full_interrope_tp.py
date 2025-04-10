@@ -6,7 +6,7 @@ from torch.nn.attention import flex_attention as fla
 from ....utils.registry import layer_registry, norm_registry
 from ...base import Base
 from ..util import apply_rotary_pos_emb
-from ...op import ascan, merge_last_token_naive
+from ...op import ascan, pscan, merge_last_token_naive
 from ..cache import HybridRNNCache
 # v, out_proj, ogate, fgate (k, q shared)  Full for RNN ngroups=2 1024 * 64 * 4
 
@@ -38,19 +38,18 @@ class HybridAscanRNNFullInterRoPETP(Base):
         self.ngroups = ngroups
         self.softmax_scale = self.d_head ** -0.5
 
-        self.fgate_proj = nn.Linear(d_model, d_model, bias=bias, **factory_kwargs)
+        self.fgate_proj = nn.Linear(d_model, d_model, bias=True, **factory_kwargs)
         self.ogate_proj = nn.Linear(d_model, d_model, bias=bias, **factory_kwargs)
         self.x_proj = nn.Linear(d_model, d_model, bias=bias, **factory_kwargs)
         self.qk_proj = nn.Linear(d_model, 2 * ngroups * self.d_head, bias=bias, **factory_kwargs)
-        self.gate_bias = nn.Parameter(torch.empty(self.d_model, **factory_kwargs))
         self.out_proj = nn.Linear(self.d_model, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
 
     def init_weights(self, init_config):
         super().init_weights(init_config)
         if self.chunk_size != 1:
-            torch.nn.init.uniform_(self.gate_bias, 1, self.chunk_size - 1)
-            self.gate_bias.data = torch.log(self.gate_bias.data)
+            torch.nn.init.uniform_(self.fgate_proj.bias.data, 1, self.chunk_size - 1)
+            self.fgate_proj.bias.data = torch.log(self.fgate_proj.bias.data)
 
     def apply_rope(self, q, k, **kwargs):
         rotary_pos_emb = kwargs.get("rotary_pos_emb", None) # (b a l p)
@@ -65,8 +64,9 @@ class HybridAscanRNNFullInterRoPETP(Base):
         z = self.ogate_proj(hidden_states)
         x = self.x_proj(hidden_states)
         g = self.fgate_proj(hidden_states)
-        q, k = torch.split(self.qk_proj(hidden_states), [self.ngroups * self.d_head, self.ngroups * self.d_head], dim=-1)
-        return torch.sigmoid(z), x, torch.sigmoid(g + self.gate_bias), q, k
+        qk = self.qk_proj(hidden_states)
+        q, k = torch.split(qk, [self.ngroups * self.d_head, self.ngroups * self.d_head], dim=-1)
+        return torch.sigmoid(z), x, torch.sigmoid(g), q, k
 
     def prepare_output(self, out, z=None): # (out: b l p) 
         out = z * out
@@ -83,11 +83,15 @@ class HybridAscanRNNFullInterRoPETP(Base):
         local_dim = x.shape[-1]
         k = k.repeat(1, 1, local_dim // k.shape[-1])
         q = q.repeat(1, 1, local_dim // q.shape[-1]).reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
-        x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, -1), (x, g, k))
-        g = g.repeat(1, 1, 1, 2) # (b c l d)
-        intra_xk = ascan(g, ((1.0 - g) * torch.cat([x, k], dim=-1)))
-        intra_x = intra_xk[..., :local_dim].reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
-        intra_k = intra_xk[..., local_dim:].reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
+        x = x.reshape(bs, num_chunk, self.chunk_size, -1)
+        g = g.reshape(bs, num_chunk, self.chunk_size, -1)
+        k = k.reshape(bs, num_chunk, self.chunk_size, -1)
+        # g = g.repeat(1, 1, 1, 2) # (b c l d)
+        # intra_xk = ascan(g, ((1.0 - g) * torch.cat([x, k], dim=-1)))
+        intra_x = ascan(g, (1.0 - g) * x).reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
+        intra_k = ascan(g, (1.0 - g) * k).reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
+        # intra_x = intra_xk[..., :local_dim].reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
+        # intra_k = intra_xk[..., local_dim:].reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
         q, intra_k = self.apply_rope(q, intra_k, **kwargs)
         chunk_intra_k = intra_k[..., self.chunk_size - 1: : self.chunk_size, :]
         chunk_intra_x = intra_x[..., self.chunk_size - 1: : self.chunk_size, :]
@@ -100,7 +104,6 @@ class HybridAscanRNNFullInterRoPETP(Base):
         block_mask = fla.create_block_mask(self.block_causal_mask, 1, 1, q.shape[2], num_chunk, device="cuda")
         inter_out, inter_lse = fla.flex_attention(q, chunk_intra_k, chunk_intra_x, scale=self.softmax_scale, block_mask=block_mask, return_lse=True)
         intra_lse = (torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale).to(torch.float32)
-
         out = merge_last_token_naive(inter_out, intra_x, inter_lse, intra_lse).transpose(1, 2).reshape(bs, seq_len, -1)
         final_out = self.prepare_output(out, z)
         return final_out

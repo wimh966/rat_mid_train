@@ -25,10 +25,9 @@ class RNNAscanTP(Base):
                           "dtype": kwargs.get("dtype", torch.float32)}
         self.d_model = d_model
         assert bias is False
-        self.fgate_proj = nn.Linear(d_model, d_model, bias=bias, **factory_kwargs)
+        self.fgate_proj = nn.Linear(d_model, d_model, bias=True, **factory_kwargs)
         self.ogate_proj = nn.Linear(d_model, d_model, bias=bias, **factory_kwargs)
         self.x_proj = nn.Linear(d_model, d_model, bias=bias, **factory_kwargs)
-        self.gate_bias = nn.Parameter(torch.empty(self.d_model, **factory_kwargs)) # for the forget gate
         self.out_proj = nn.Linear(self.d_model, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
         self.seq_len = seq_len
@@ -36,14 +35,14 @@ class RNNAscanTP(Base):
 
     def init_weights(self, init_config):
         super().init_weights(init_config)
-        torch.nn.init.uniform_(self.gate_bias, 1, self.seq_len - 1)
-        self.gate_bias.data = torch.log(self.gate_bias.data)
+        torch.nn.init.uniform_(self.fgate_proj.bias.data, 1, self.seq_len - 1)
+        self.fgate_proj.bias.data = torch.log(self.fgate_proj.bias.data)
 
     def prepare_input(self, hidden_states) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         z = self.ogate_proj(hidden_states)
         x = self.x_proj(hidden_states)
         g = self.fgate_proj(hidden_states)
-        return torch.sigmoid(z), x, torch.sigmoid(g + self.gate_bias)
+        return torch.sigmoid(z), x, torch.sigmoid(g)
 
     def prepare_output(self, out, z=None): # (out: b l p) 
         out = z * out

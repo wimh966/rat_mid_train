@@ -108,9 +108,9 @@ def apply_tp(
                 output_layouts=Shard(-1) if loss_parallel else Replicate(),
                 use_local_output=not loss_parallel,
             ),
-            "embedding.wpe": PrepareModuleOutput(
-                input_layouts=(Replicate(), None),
-                desired_input_layouts=(Shard(1), None),
+            "embedding.wpe.ab_wpe": RowwiseParallel(
+                input_layouts=Replicate(),
+                output_layouts=Shard(0),
             )
         },
     )
@@ -128,30 +128,20 @@ def apply_tp(
     for layer_id, transformer_block in model.backbone.layers.named_children():
         layer_plan = {
             "seq_norm": SequenceParallel(),
-            "seq_cell": prepare_module_input(
-                input_layouts=(Shard(1), None, None),
-                desired_input_layouts=(Replicate(), None, None),
-            ),
-            "seq_cell.x_proj": colwise_parallel(),
-            "seq_cell.gate_bias": colwise_parallel(),
-            "seq_cell.fgate_proj": colwise_parallel(),
-            "seq_cell.ogate_proj": colwise_parallel(),
-            "seq_cell.out_proj": rowwise_parallel(output_layouts=Shard(1)),
+            "seq_layer.x_proj": colwise_parallel(),
+            "seq_layer.fgate_proj": colwise_parallel(),
+            "seq_layer.ogate_proj": colwise_parallel(),
+            "seq_layer.qk_proj": colwise_parallel(input_layouts=Replicate(), output_layouts=Replicate()),
+            "seq_layer.out_proj": rowwise_parallel(output_layouts=Shard(1)),
             "hidden_norm": SequenceParallel(),
-            "hidden_cell": prepare_module_input(
-                input_layouts=(Shard(1),),
-                desired_input_layouts=(Replicate(),),
-            ),
-            "hidden_cell.fc1": colwise_parallel(),
-            "hidden_cell.fc2": rowwise_parallel(output_layouts=Shard(1)),
+            "hidden_layer.fc1": colwise_parallel(),
+            "hidden_layer.fc2": rowwise_parallel(output_layouts=Shard(1)),
         }
-
         parallelize_module(
             module=transformer_block,
             device_mesh=tp_mesh,
             parallelize_plan=layer_plan,
         )
-
     print(f"Applied Tensor Parallelism to the model")
 
 

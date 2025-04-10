@@ -25,7 +25,6 @@ class LMEmbedding(Base):
         self.pe = pe
         self.wte = nn.Embedding(vocab_size, d_model, device=kwargs.get("device", "cuda"), dtype=kwargs.get("dtype", torch.float32))
         self.wpe = util_config.instantiate(pe_registry, pe, **kwargs)
-        self.drop = nn.Dropout(dropout)
         self.init_weights(init)
 
     def forward(self, input_ids, seq_start=0):  # the position of seq_start
@@ -35,7 +34,6 @@ class LMEmbedding(Base):
         pos_emb_cur, pos_emb_later = self.wpe(seq_start, seq_end, hidden_states.device, hidden_states.dtype)
         if pos_emb_cur is not None:
             hidden_states = hidden_states + pos_emb_cur
-        hidden_states = self.drop(hidden_states)
         return hidden_states, pos_emb_later # dict
 
     def step(self, input_ids, seq_start=0):
@@ -45,7 +43,6 @@ class LMEmbedding(Base):
         pos_emb_cur, pos_emb_later = self.wpe.step(seq_start, seq_end, hidden_states.device, hidden_states.dtype)
         if pos_emb_cur is not None:
             hidden_states = hidden_states + pos_emb_cur
-        hidden_states = self.drop(hidden_states)
         return hidden_states, pos_emb_later # dict
 
     @property

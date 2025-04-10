@@ -1,6 +1,6 @@
 # @package _global_
 defaults:
-  - /data: fineweb_edu/llama
+  - /data: fineweb_edu/llama_kuma
   - /model/backbone: sequence_tp
   - /model/backbone/layer@model.backbone.seq_cell: rnn_ascan_tp
   - /model/backbone/layer@model.backbone.hidden_cell: ffn_tp
@@ -53,4 +53,14 @@ trainer:
   log_interval: 100
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /claire-rcp-scratch/shared/xwei/models/sequence_models/rnn_pscan_fineweb_edu_1B_100BT_tp.pth
+  pretrained_path: /scratch/xwei/sequence_model/rnn_pscan_fineweb_edu_1B_100BT_tp.pth
+  parallel:
+    _name_: parallelize_rnn
+    dp_shard_degree: -1
+    dp_replicate_degree: 1
+    tp_degree: 2
+    disable_loss_parallel: true
+    torch_compile: {..torch_compile}
+    enable_cpu_offload: false # always false, otherwise there's sth. to be changed in the code. ?backend
+    fsdp_reshard_after_forward: default
+    enable_compiled_autograd: false
