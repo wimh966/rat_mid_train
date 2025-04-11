@@ -12,7 +12,7 @@ files = [file.path for file in repo_files]
 # Initialize progress bar
 base_url = "https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu/tree/main/"
 files.reverse()
-for file in files[11:]:
+for file in files[21:]:
     print(file)
     file = file.replace("data/", "")
     dataset = load_dataset("HuggingFaceFW/fineweb-edu", file)
