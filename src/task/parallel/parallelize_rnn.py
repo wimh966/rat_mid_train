@@ -127,7 +127,7 @@ def apply_tp(
                 desired_input_layouts=(Replicate(), None),
             ),
             "seq_layer.x_proj": colwise_parallel(),
-            "seq_layer.fgate_proj": colwise_parallel(),
+            "seq_layer.fgate_proj": colwise_parallel(use_local_output=False),
             "seq_layer.ogate_proj": colwise_parallel(),
             "seq_layer.out_proj": rowwise_parallel(output_layouts=Shard(1)),
             "hidden_norm": SequenceParallel(),

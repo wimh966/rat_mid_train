@@ -17,8 +17,6 @@ def convert_rnn():
             ms_tp[k.replace("in_proj", "ogate_proj")] = v[:shape[0] // 3]
             ms_tp[k.replace("in_proj", "x_proj")] = v[shape[0] // 3: shape[0] * 2 // 3]
             ms_tp[k.replace("in_proj", "fgate_proj")] = v[shape[0] * 2 // 3:]
-        elif 'seq_layer.gate_bias' in k:
-            ms_tp[k.replace("gate_bias", "fgate_proj.bias")] = v
         elif "seq_layer.input_norm" in k:
             ms_tp[k.replace("seq_layer.input_norm", "seq_norm")] = v
         elif "hidden_layer.ln" in k:
@@ -46,8 +44,6 @@ def convert_hybrid():
             ms_tp[k.replace("in_proj", "x_proj")] = v[shape[1]: shape[1] * 2]
             ms_tp[k.replace("in_proj", "fgate_proj")] = v[shape[1] * 2: shape[1] * 3]
             ms_tp[k.replace("in_proj", "qk_proj")] = v[shape[1] * 3: ]
-        elif 'seq_layer.gate_bias' in k:
-            ms_tp[k.replace("gate_bias", "fgate_proj.bias")] = v
         elif "seq_layer.input_norm" in k:
             ms_tp[k.replace("seq_layer.input_norm", "seq_norm")] = v
         elif "hidden_layer.ln" in k:
