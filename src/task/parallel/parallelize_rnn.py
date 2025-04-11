@@ -14,7 +14,7 @@ from torch.distributed._composable.replicate import replicate
 
 from torch.distributed.device_mesh import DeviceMesh
 from torch.distributed.fsdp import CPUOffloadPolicy, fully_shard
-from torch.distributed.tensor import Replicate, Shard
+from torch.distributed.tensor import Replicate, Shard, distribute_tensor
 from torch.distributed.tensor.parallel import (
     ColwiseParallel,
     parallelize_module,
@@ -144,6 +144,9 @@ def apply_tp(
             device_mesh=tp_mesh,
             parallelize_plan=layer_plan,
         )
+        dist_param = nn.Parameter(distribute_tensor(transformer_block.seq_layer.gate_bias, tp_mesh, [Shard(0)]))
+        transformer_block.seq_layer.register_parameter("gate_bias", dist_param)
+
     print(f"Applied Tensor Parallelism to the model")
 
 

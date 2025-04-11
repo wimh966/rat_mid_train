@@ -143,8 +143,6 @@ def apply_tp(
             device_mesh=tp_mesh,
             parallelize_plan=layer_plan,
         )
-        dist_param = nn.Parameter(distribute_tensor(transformer_block.seq_layer.gate_bias, tp_mesh, [Shard(0)]))
-        transformer_block.seq_layer.register_parameter("gate_bias", dist_param)
 
     print(f"Applied Tensor Parallelism to the attention model")
 
