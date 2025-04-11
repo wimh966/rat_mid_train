@@ -104,6 +104,7 @@ def apply_tp(
             ),
             "backbone.ln": SequenceParallel(),
             "head.lm_head": ColwiseParallel(
+                input_layouts=Shard(1),
                 output_layouts=Replicate(),
             ),
             "embedding.wpe.ab_wpe": RowwiseParallel(
@@ -126,12 +127,20 @@ def apply_tp(
     for layer_id, transformer_block in model.backbone.layers.named_children():
         layer_plan = {
             "seq_norm": SequenceParallel(),
+            "seq_layer": prepare_module_input(
+                input_layouts=(Shard(1), None),
+                desired_input_layouts=(Replicate(), None),
+            ),
             "seq_layer.x_proj": colwise_parallel(),
             "seq_layer.fgate_proj": colwise_parallel(),
             "seq_layer.ogate_proj": colwise_parallel(),
             "seq_layer.qk_proj": colwise_parallel(input_layouts=Replicate(), output_layouts=Replicate()),
             "seq_layer.out_proj": rowwise_parallel(output_layouts=Shard(1)),
             "hidden_norm": SequenceParallel(),
+            "hidden_layer": prepare_module_input(
+                input_layouts=(Shard(1),),
+                desired_input_layouts=(Replicate(),),
+            ),
             "hidden_layer.fc1": colwise_parallel(),
             "hidden_layer.fc2": rowwise_parallel(output_layouts=Shard(1)),
         }
