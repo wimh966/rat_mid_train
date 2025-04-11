@@ -18,9 +18,9 @@ class SequenceTPBlock(nn.Module):
         **kwargs,
     ):
         super().__init__()
-        self.seq_norm = norm_registry[seq_cell.ln](seq_cell.d_model)
+        self.seq_norm = norm_registry[seq_cell.ln](seq_cell.d_model, eps=1.0e-6)
         self.seq_layer = util_config.instantiate(layer_registry, seq_cell, **kwargs)
-        self.hidden_norm = norm_registry[hidden_cell.ln](hidden_cell.d_model)
+        self.hidden_norm = norm_registry[hidden_cell.ln](hidden_cell.d_model, eps=1.0e-6)
         self.hidden_layer = util_config.instantiate(layer_registry, hidden_cell, **kwargs)
 
     def forward(self, hidden_states, cache=None, **kwargs):
@@ -37,7 +37,7 @@ class SequenceTPBlock(nn.Module):
         hidden_states = hidden_states + shortcut
         shortcut = hidden_states
         hidden_states = self.hidden_layer.step(self.hidden_norm(hidden_states))
-        return hidden_states
+        return hidden_states + shortcut
 
 
 @backbone_registry.register("sequence_tp")
@@ -62,7 +62,7 @@ class SequenceTPBackbone(Base):
         self.layers = nn.ModuleList(
             [SequenceTPBlock(seq_cell, hidden_cell, layer_id=i, **kwargs) for i in range(num_layers)]
         )
-        self.ln = norm_registry[ln](d_model)
+        self.ln = norm_registry[ln](d_model, eps=1.0e-6)
         self.init_weights(init)
 
     def init_weights(self, init_config):

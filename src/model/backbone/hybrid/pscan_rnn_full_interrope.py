@@ -39,7 +39,7 @@ class HybridPscanRNNFullInterRoPE(Base):
         self.softmax_scale = self.d_head ** -0.5
         self.in_proj = nn.Linear(d_model, 3 * self.d_model + 2 * ngroups * self.d_head, bias=bias, **factory_kwargs)
         self.gate_bias = nn.Parameter(torch.empty(self.d_model, **factory_kwargs))
-        self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
+        self.input_norm = norm_registry["rmsnorm"](self.d_model, eps=1.0e-6, **factory_kwargs)
         self.out_proj = nn.Linear(self.d_model, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
 

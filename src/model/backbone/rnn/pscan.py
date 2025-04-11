@@ -28,7 +28,7 @@ class RNNPscan(Base):
         self.in_proj = nn.Linear(d_model, 3 * self.d_model, bias=bias, **factory_kwargs)
         self.gate_bias = nn.Parameter(torch.empty(self.d_model, **factory_kwargs)) # for the forget gate
         self.out_proj = nn.Linear(self.d_model, self.d_model, bias=bias, **factory_kwargs)
-        self.input_norm = norm_registry["rmsnorm"](self.d_model, **factory_kwargs)
+        self.input_norm = norm_registry["rmsnorm"](self.d_model, eps=1.0e-6, **factory_kwargs)
         self.init = init
         self.seq_len = seq_len
         self.layer_id = kwargs.get("layer_id", 0)

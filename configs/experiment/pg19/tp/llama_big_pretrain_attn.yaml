@@ -56,9 +56,9 @@ trainer:
   dtype: bfloat16
   parallel:
     _name_: parallelize_attention
-    dp_shard_degree: 1
+    dp_shard_degree: -1
     dp_replicate_degree: 1
-    tp_degree: 2
+    tp_degree: 4
     disable_loss_parallel: true
     torch_compile: {..torch_compile}
     enable_cpu_offload: false # always false, otherwise there's sth. to be changed in the code. ?backend

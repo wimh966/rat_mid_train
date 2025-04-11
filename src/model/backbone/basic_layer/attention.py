@@ -31,7 +31,7 @@ class Attention(Base):
         assert self.d_model % self.num_head == 0
         self.d_head = self.d_model // self.num_head
         self.in_proj = nn.Linear(d_model, 3 * d_model, bias=bias, **factory_kwargs)
-        self.input_norm = norm_registry[ln](self.d_model, **factory_kwargs)
+        self.input_norm = norm_registry[ln](self.d_model, eps=1.0e-6, **factory_kwargs)
         self.out_proj = nn.Linear(d_model, d_model, bias=bias, **factory_kwargs)
         self.init = init
 

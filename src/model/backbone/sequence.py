@@ -54,7 +54,7 @@ class SequenceBackbone(Base):
         self.layers = nn.ModuleList(
             [SequenceBlock(seq_cell, hidden_cell, layer_id=i, **kwargs) for i in range(num_layers)]
         )
-        self.ln = norm_registry[ln](d_model)
+        self.ln = norm_registry[ln](d_model, eps=1.0e-6)
         self.init_weights(init)
 
     def init_weights(self, init_config):
