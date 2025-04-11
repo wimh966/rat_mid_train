@@ -86,12 +86,12 @@ class HybridAscanRNNFullInterRoPETP(Base):
         x = x.reshape(bs, num_chunk, self.chunk_size, -1)
         g = g.reshape(bs, num_chunk, self.chunk_size, -1)
         k = k.reshape(bs, num_chunk, self.chunk_size, -1)
-        # g = g.repeat(1, 1, 1, 2) # (b c l d)
-        # intra_xk = ascan(g, ((1.0 - g) * torch.cat([x, k], dim=-1)))
-        intra_x = ascan(g, (1.0 - g) * x).reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
-        intra_k = ascan(g, (1.0 - g) * k).reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
-        # intra_x = intra_xk[..., :local_dim].reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
-        # intra_k = intra_xk[..., local_dim:].reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
+        g = g.repeat(1, 1, 1, 2) # (b c l d)
+        intra_xk = ascan(g, ((1.0 - g) * torch.cat([x, k], dim=-1)))
+        # intra_x = ascan(g, (1.0 - g) * x).reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
+        # intra_k = ascan(g, (1.0 - g) * k).reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
+        intra_x = intra_xk[..., :local_dim].reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
+        intra_k = intra_xk[..., local_dim:].reshape(bs, seq_len, -1, self.d_head).transpose(1, 2)
         q, intra_k = self.apply_rope(q, intra_k, **kwargs)
         chunk_intra_k = intra_k[..., self.chunk_size - 1: : self.chunk_size, :]
         chunk_intra_x = intra_x[..., self.chunk_size - 1: : self.chunk_size, :]
