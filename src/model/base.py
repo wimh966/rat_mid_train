@@ -19,7 +19,7 @@ class Base(nn.Module):
     def _init_weights(self, m, init_func=None): # basic cell for init wegihts
         if isinstance(m, (nn.Linear, nn.Embedding)):
             init_func(weight=m.weight, bias=m.bias if hasattr(m, "bias") else None)
-        elif isinstance(m, (nn.LayerNorm)):
+        elif isinstance(m, (nn.LayerNorm, nn.RMSNorm)):
             m.weight.data.fill_(1.0)
             if getattr(m, "bias", None) is not None:
                 m.bias.data.zero_()
