@@ -1,6 +1,6 @@
 # @package _global_
 defaults:
-  - /data: long_sft/llama
+  - /data: long_sft/llama_kuma
   - /model/backbone: sequence_tp
   - /model/backbone/layer@model.backbone.seq_cell: hybrid_ascan_rnn_full_interrope_tp
   - /model/backbone/layer@model.backbone.hidden_cell: ffn_tp
@@ -56,7 +56,8 @@ trainer:
   eval_when_log: false
   dtype: bfloat16
   torch_compile: true
-  pretrained_path: /claire-rcp-scratch/shared/xwei/models/sequence_models/hybrid_rnn_l256_fineweb_edu_1B_100BT_tp.pth
+  pretrained_path: /scratch/xwei/sequence_model/hybrid_rnn_l256_fineweb_edu_1B_100BT_tp.pth
+  # /claire-rcp-scratch/shared/xwei/models/sequence_models/hybrid_rnn_l256_fineweb_edu_1B_100BT_tp.pth
   parallel:
     _name_: parallelize_hybrid
     dp_shard_degree: -1

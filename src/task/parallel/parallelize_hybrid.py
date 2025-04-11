@@ -104,9 +104,7 @@ def apply_tp(
             ),
             "backbone.ln": SequenceParallel(),
             "head.lm_head": ColwiseParallel(
-                input_layouts=Shard(1),
-                output_layouts=Shard(-1) if loss_parallel else Replicate(),
-                use_local_output=not loss_parallel,
+                output_layouts=Replicate(),
             ),
             "embedding.wpe.ab_wpe": RowwiseParallel(
                 input_layouts=Replicate(),
@@ -114,7 +112,7 @@ def apply_tp(
             )
         },
     )
-
+    model.head.lm_head.weight = model.embedding.wte.weight
     rowwise_parallel, colwise_parallel, prepare_module_input = (
         RowwiseParallel,
         ColwiseParallel,
