@@ -1,5 +1,6 @@
 from torch._higher_order_ops.associative_scan import associative_scan
 import torch
+import torch.nn.functional as F
 
 
 # apply parallel scan in the second dimension
@@ -12,6 +13,7 @@ class AScan(torch.autograd.Function): # (b c l p)
 
     @torch.compile
     @staticmethod
+    @torch.amp.custom_fwd(cast_inputs=torch.float32, device_type="cuda")
     def forward(ctx, g, x):
         _, x_scan = associative_scan(AScan.scan_op, (g, x), dim=2)
         ctx.save_for_backward(g, x_scan)
@@ -19,10 +21,12 @@ class AScan(torch.autograd.Function): # (b c l p)
 
     @torch.compile
     @staticmethod
+    @torch.amp.custom_bwd(device_type="cuda")
     def backward(ctx, grad):
         g, x_scan = ctx.saved_tensors
+        g = F.pad(g, (0, 0, -1, 1))
         _, x_grad = associative_scan(AScan.scan_op, (g, grad), dim=2, reverse=True)
-        g_grad = torch.zeros_like(g)
+        g_grad = torch.zeros_like(x_scan)
         g_grad[:, :, 1:].add_(x_scan[:, :, :-1] * grad[:, :, 1:])      
         return g_grad, x_grad
 

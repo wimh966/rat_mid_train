@@ -153,6 +153,7 @@ class PScan(torch.autograd.Function):
 
     @torch.compiler.disable()
     @staticmethod
+    @torch.amp.custom_fwd(cast_inputs=torch.float32, device_type="cuda")
     def forward(ctx, A_in, X_in):
         """
         Applies the parallel scan operation, as defined above. Returns a new tensor.
@@ -191,6 +192,7 @@ class PScan(torch.autograd.Function):
 
     @torch.compiler.disable()
     @staticmethod
+    @torch.amp.custom_bwd(device_type="cuda")
     def backward(ctx, grad_output_in):
         """
         Flows the gradient from the output to the input. Returns two new tensors.

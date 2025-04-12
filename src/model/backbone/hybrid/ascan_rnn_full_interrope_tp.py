@@ -66,7 +66,7 @@ class HybridAscanRNNFullInterRoPETP(Base):
         g = self.fgate_proj(hidden_states)
         qk = self.qk_proj(hidden_states)
         q, k = torch.split(qk, [self.ngroups * self.d_head, self.ngroups * self.d_head], dim=-1)
-        return torch.sigmoid(z), x, torch.sigmoid(g), q, k
+        return torch.sigmoid(z), x, torch.sigmoid(g.to(torch.float32)), q, k
 
     def prepare_output(self, out, z=None): # (out: b l p) 
         out = z * out
