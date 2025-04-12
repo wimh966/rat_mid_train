@@ -1,4 +1,5 @@
 import os
+import torch
 import numpy as np
 from datasets import Dataset
 from datasets import load_from_disk, concatenate_datasets
@@ -65,11 +66,14 @@ def save_to_npmemmap(dset, path):
 def main(args):
     print(args.num_proc)
     new_dataset = []
+    torch_x = torch.randn(3, 4).cuda()
+    torch_layer = torch.nn.Linear(4, 5).cuda()
     for file in files:
         chunk = load_from_disk(os.path.join(cache_dir, file))["train"]
         print("begin to tokenize!")
         new_chunk = tokenize(args.tokenizer, args.num_proc, chunk).filter(lambda example: example["len"] >= args.max_length)
         new_dataset.append(new_chunk)
+        torch_layer(torch_x)
     new_dataset = concatenate_datasets(new_dataset)
     new_dataset = new_dataset.shuffle(seed=42)
     save_to_npmemmap(new_dataset, "llama_44")

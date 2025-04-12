@@ -21,7 +21,7 @@ class AScan(torch.autograd.Function): # (b c l p)
 
     @torch.compile
     @staticmethod
-    @torch.amp.custom_bwd(device_type="cuda")
+    @torch.amp.custom_bwd(device_type="cuda") # (b c l p)
     def backward(ctx, grad):
         g, x_scan = ctx.saved_tensors
         g = F.pad(g, (0, 0, -1, 1))
