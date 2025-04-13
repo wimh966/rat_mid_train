@@ -33,7 +33,6 @@ class RNNAscanTP(Base):
         self.init = init
         self.seq_len = seq_len
         self.layer_id = kwargs.get("layer_id", 0)
-        self.gate_bias = nn.Parameter(torch.empty(self.d_model, **factory_kwargs)) # for the forget gate
 
     def init_weights(self, init_config):
         super().init_weights(init_config)

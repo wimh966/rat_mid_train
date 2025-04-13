@@ -14,7 +14,7 @@ import src.data
 for registry in registries:
     registry._is_register = False
 
-from src.model.backbone.hybrid import HybridAscanRNNFullInterRoPE
+from src.model.backbone.hybrid import HybridAscanRNNFullInterRoPETP
 from src.model.embedding.rope import IntraAbInterRoPE
 from src.model.backbone.cache import HybridRNNCache
 from config import *
@@ -31,7 +31,7 @@ class Hybrid:
         self.dtype = dtype
 
     def build(self, return_cache=False):
-        hybrid = HybridAscanRNNFullInterRoPE(**self.config, ngroups=2, chunk_size=self.chunk_size, layer_id=0).cuda()
+        hybrid = HybridAscanRNNFullInterRoPETP(**self.config, ngroups=2, chunk_size=self.chunk_size, layer_id=0).cuda()
         hybrid = torch.compile(hybrid)
         rope = IntraAbInterRoPE(dim=self.config.d_model, rope_dim=self.config.d_head, 
                                 max_chunk_size=self.chunk_size, chunk_size=self.chunk_size,

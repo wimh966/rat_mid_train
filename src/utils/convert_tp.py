@@ -3,10 +3,10 @@ from easydict import EasyDict
 
 
 def convert_rnn():
-    # pretrained_path = "/scratch/xwei/sequence_model/rnn_pscan_fineweb_edu_1B_100BT.pth"
-    # new_path = "/scratch/xwei/sequence_model/rnn_pscan_fineweb_edu_1B_100BT_tp.pth"
-    pretrained_path = "/claire-rcp-scratch/shared/xwei/models/sequence_models/rnn_pscan_fineweb_edu_1B_100BT.pth"
-    new_path = "/claire-rcp-scratch/shared/xwei/models/sequence_models/rnn_pscan_fineweb_edu_1B_100BT_tp.pth"
+    pretrained_path = "/scratch/xwei/sequence_model/rnn_pscan_fineweb_edu_1B_100BT.pth"
+    new_path = "/scratch/xwei/sequence_model/rnn_pscan_fineweb_edu_1B_100BT_tp.pth"
+    # pretrained_path = "/claire-rcp-scratch/shared/xwei/models/sequence_models/rnn_pscan_fineweb_edu_1B_100BT.pth"
+    # new_path = "/claire-rcp-scratch/shared/xwei/models/sequence_models/rnn_pscan_fineweb_edu_1B_100BT_tp.pth"
     torch.serialization.add_safe_globals([EasyDict])
     ckpt = torch.load(pretrained_path, map_location="cuda")
     ms = ckpt['task']
@@ -31,10 +31,10 @@ def convert_rnn():
 
 def convert_hybrid():
     # z, x, g, q, k
-    # pretrained_path = "/scratch/xwei/sequence_model/hybrid_rnn_l256_fineweb_edu_1B_100BT.pth"
-    # new_path = "/scratch/xwei/sequence_model/hybrid_rnn_l256_fineweb_edu_1B_100BT_tp.pth"
-    pretrained_path = "/claire-rcp-scratch/shared/xwei/models/sequence_models/hybrid_rnn_l256_fineweb_edu_1B_100BT.pth"
-    new_path = "/claire-rcp-scratch/shared/xwei/models/sequence_models/hybrid_rnn_l256_fineweb_edu_1B_100BT_tp.pth"
+    pretrained_path = "/scratch/xwei/sequence_model/hybrid_rnn_l256_fineweb_edu_1B_100BT.pth"
+    new_path = "/scratch/xwei/sequence_model/hybrid_rnn_l256_fineweb_edu_1B_100BT_tp.pth"
+    # pretrained_path = "/claire-rcp-scratch/shared/xwei/models/sequence_models/hybrid_rnn_l256_fineweb_edu_1B_100BT.pth"
+    # new_path = "/claire-rcp-scratch/shared/xwei/models/sequence_models/hybrid_rnn_l256_fineweb_edu_1B_100BT_tp.pth"
     torch.serialization.add_safe_globals([EasyDict])
     ckpt = torch.load(pretrained_path, map_location="cuda")
     ms = ckpt['task']
@@ -59,10 +59,10 @@ def convert_hybrid():
 
 
 def convert_attention():
-    # pretrained_path = "/scratch/xwei/sequence_model/attention_fineweb_edu_1B_100BT.pth"
-    # new_path = "/scratch/xwei/sequence_model/attention_fineweb_edu_1B_100BT_tp.pth"
-    pretrained_path = "/claire-rcp-scratch/shared/xwei/models/sequence_models/attention_fineweb_edu_1B_100BT.pth"
-    new_path = "/claire-rcp-scratch/shared/xwei/models/sequence_models/attention_fineweb_edu_1B_100BT_tp.pth"
+    pretrained_path = "/scratch/xwei/sequence_model/attention_fineweb_edu_1B_100BT.pth"
+    new_path = "/scratch/xwei/sequence_model/attention_fineweb_edu_1B_100BT_tp.pth"
+    # pretrained_path = "/claire-rcp-scratch/shared/xwei/models/sequence_models/attention_fineweb_edu_1B_100BT.pth"
+    # new_path = "/claire-rcp-scratch/shared/xwei/models/sequence_models/attention_fineweb_edu_1B_100BT_tp.pth"
     torch.serialization.add_safe_globals([EasyDict])
     ckpt = torch.load(pretrained_path, map_location="cuda")
     ms = ckpt['task']
