@@ -172,7 +172,7 @@ class FSDPTrainer:
         # save checkpoint by step
         if not self.is_save_checkpoint:
             return
-        if ((self.step + 1) % self.save_interval == 0 or self.step + 1 == self.max_step) and self.gpu_id in [-1, 0]:
+        if (self.step + 1) % self.save_interval == 0 or self.step + 1 == self.max_step:
             ckpt_path = os.path.join(self.save_dir, f"{self.step}.pth")
             FSDP.set_state_dict_type(self.task_wrapper, StateDictType.FULL_STATE_DICT, FullStateDictConfig(rank0_only=False), FullOptimStateDictConfig(rank0_only=False))
             smd = self.task_wrapper.state_dict()
