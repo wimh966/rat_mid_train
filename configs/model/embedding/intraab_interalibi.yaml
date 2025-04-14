@@ -1,5 +1,0 @@
-_name_: intraab_interalibi
-dim: ${model.backbone.d_model}
-num_head: ${model.backbone.seq_cell.num_head}
-max_chunk_size: ${model.backbone.seq_cell.chunk_size}
-chunk_size: ${model.backbone.seq_cell.chunk_size}
