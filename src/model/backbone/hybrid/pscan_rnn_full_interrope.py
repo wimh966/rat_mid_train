@@ -6,7 +6,7 @@ from torch.nn.attention import flex_attention as fla
 from ....utils.registry import layer_registry, norm_registry
 from ...base import Base
 from ..util import apply_rotary_pos_emb
-from ...op import pscan, merge_last_token_naive
+from ...op import pscan, merge_last_token_naive, ascan
 from ..cache import HybridRNNCache
 # v, out_proj, ogate, fgate (k, q shared)  Full for RNN ngroups=2 1024 * 64 * 4
 
@@ -61,7 +61,7 @@ class HybridPscanRNNFullInterRoPE(Base):
     def prepare_input(self, hidden_states) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]:
         inp = self.in_proj(hidden_states)
         z, x, g, q, k = torch.split(inp, [self.d_model, self.d_model, self.d_model, self.ngroups * self.d_head, self.ngroups * self.d_head], dim=-1)
-        return torch.sigmoid(z), x, torch.sigmoid(g + self.gate_bias), q, k
+        return torch.sigmoid(z), x, torch.sigmoid((g + self.gate_bias).to(torch.float32)), q, k
 
     def prepare_output(self, out, z=None): # (out: b l p) 
         out = z * out
@@ -80,11 +80,11 @@ class HybridPscanRNNFullInterRoPE(Base):
 
         k = k.repeat(1, 1, self.num_head // self.ngroups)
         q = q.repeat(1, 1, self.num_head // self.ngroups).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
-        x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model).transpose(1, 2), (x, g, k))
+        x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model), (x, g, k))
         g = g.repeat(1, 1, 1, 2) # (b c l d)
-        intra_xk = pscan(g, ((1.0 - g) * torch.cat([x, k], dim=-1)))
-        intra_x = intra_xk[..., :self.d_model].transpose(1, 2).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
-        intra_k = intra_xk[..., self.d_model:].transpose(1, 2).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
+        intra_xk = ascan(g, ((1.0 - g) * torch.cat([x, k], dim=-1)))
+        intra_x = intra_xk[..., :self.d_model].reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
+        intra_k = intra_xk[..., self.d_model:].reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         q, intra_k = self.apply_rope(q, intra_k, **kwargs)
         chunk_intra_k = intra_k[..., self.chunk_size - 1: : self.chunk_size, :]
         chunk_intra_x = intra_x[..., self.chunk_size - 1: : self.chunk_size, :]

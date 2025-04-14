@@ -5,7 +5,7 @@ import torch.nn.functional as F
 from ....utils.registry import layer_registry, init_registry, activation_registry, norm_registry
 from ....utils import config as util_config
 from ...base import Base
-from ...op import pscan
+from ...op import pscan, ascan
 from ..cache import RNNCache
 
 
@@ -41,7 +41,7 @@ class RNNPscan(Base):
     def prepare_input(self, hidden_states) -> Tuple[torch.Tensor, torch.Tensor, torch.Tensor]:
         zxg = self.in_proj(hidden_states)
         z, x, g = torch.split(zxg, [self.d_model, self.d_model, self.d_model], dim=-1)
-        return torch.sigmoid(z), x, torch.sigmoid(g + self.gate_bias)
+        return torch.sigmoid(z), x, torch.sigmoid((g + self.gate_bias).to(torch.float32))
 
     def prepare_output(self, out, z=None): # (out: b l p) 
         out = z * out
@@ -52,7 +52,7 @@ class RNNPscan(Base):
         bs = hidden_states.shape[0]
         hidden_states = self.input_norm(hidden_states)
         z, x, g = self.prepare_input(hidden_states) # (b l d)
-        new_x = pscan(g.unsqueeze(-1), ((1.0 - g) * x).unsqueeze(-1)).squeeze(-1)
+        new_x = ascan(g.unsqueeze(1), ((1.0 - g) * x).unsqueeze(1)).squeeze(1)
         if cache is not None: # (b, 1, d) 
             cache.cache[self.layer_id][cache.bs_start: cache.bs_start + bs].copy_(new_x[:, -1:, :])
         final_out = self.prepare_output(new_x, z) + shortcut
