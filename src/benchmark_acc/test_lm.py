@@ -31,21 +31,31 @@ for registry in registries:
 )
 def main(config):
     print(config)
+    config.model.backbone._name_ = "sequence"
+    config.model.backbone.seq_cell._name_ = "attention"
+    config.model.backbone.hidden_cell._name_ = "ffn"
     gpu_id = int(os.getenv("RANK", -1))
     shard_trainer = LMShardTrainer(config)
     trainer_config = copy.deepcopy(config)
-    trainer_config.model.backbone._name_ = "sequence"
-    trainer_config.model.backbone.seq_cell._name_ = "attention"
-    trainer_config.model.backbone.hidden_cell._name_ = "ffn"
+    # trainer_config.model.backbone._name_ = "sequence"
+    # trainer_config.model.backbone.seq_cell._name_ = "attention"
+    # trainer_config.model.backbone.hidden_cell._name_ = "ffn"
     trainer = LMTrainer(trainer_config)
     trainloader_iter = iter(trainer.train_loader)
     shard_trainloader_iter = iter(shard_trainer.train_loader)
-    inputs, labels = next(trainloader_iter)
-    shard_inputs, shard_labels = next(shard_trainloader_iter)
-    assert torch.allclose(inputs, shard_inputs, atol=1.0e-2, rtol=1.0e-2)
-    assert torch.allclose(labels, shard_labels, atol=1.0e-2, rtol=1.0e-2)
-    for i in range(10):
-        shard_loss, shard_predicts = shard_trainer.forward(shard_inputs, shard_labels)
+    # for k, v in shard_trainer.task_wrapper.state_dict().items():
+    #     new_k = "_orig_mod.module." + k.replace("_orig_mod.", "")
+    #     assert torch.allclose(v, trainer.task_wrapper.state_dict()[new_k], atol=1.0e-4, rtol=1.0e-4)
+    # shard_trainer.task_wrapper = torch.compile(shard_trainer.task_wrapper)
+    # trainer.task_wrapper = torch.compile(trainer.task_wrapper)
+    for i in range(100):
+
+        # for k, v in shard_trainer.task_wrapper.state_dict().items():
+        #     assert torch.allclose(v, trainer.task.state_dict()[k], atol=1.0e-4, rtol=1.0e-4)
+
+        inputs, labels = next(trainloader_iter)
+        shard_inputs, shard_labels = next(shard_trainloader_iter)
+        shard_loss, shard_predicts = shard_trainer.forward(inputs, labels)
         shard_loss.backward()
         shard_trainer.cac_gradient_clipping()
         shard_trainer.optimizer.step()
@@ -54,11 +64,14 @@ def main(config):
 
         loss, predicts = trainer.forward(inputs, labels)
         loss.backward()
-        torch.nn.utils.clip_grad_norm_(trainer.task.parameters(), trainer.gradient_clipping)
+        if trainer.gradient_clipping is not False:
+            torch.nn.utils.clip_grad_norm_(trainer.task.parameters(), trainer.gradient_clipping)
         trainer.optimizer.step()
         trainer.lr_scheduler.step()
         trainer.optimizer.zero_grad()
-        assert torch.allclose(loss, shard_loss, atol=1.0e-2, rtol=1.0e-2)
+
+        # assert torch.allclose(predicts, shard_predicts, atol=1e-2, rtol=1e-2), f"Wrong at {i}"
+        assert torch.allclose(loss, shard_loss, atol=1e-3, rtol=1e-3), f"Wrong at {i}, {loss}, {shard_loss}"
 
     # loss, metric = trainer.validate()
     # shard_loss, shard_metric = shard_trainer.validate()

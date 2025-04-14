@@ -1,6 +1,6 @@
 # @package _global_
 defaults:
-  - /data: pg19/llama
+  - /data: pg19/llama_kuma
   - /model/backbone: sequence_tp
   - /model/backbone/layer@model.backbone.seq_cell: attention_tp
   - /model/backbone/layer@model.backbone.hidden_cell: ffn_tp

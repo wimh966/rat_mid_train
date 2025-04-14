@@ -1,4 +1,4 @@
-_name_: pg19_llama
+_name_: pg19/llama_kuma
 seq_len: 8192
 ignore_input_index: 2
 num_bytes: 2

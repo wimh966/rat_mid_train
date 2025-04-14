@@ -153,15 +153,16 @@ def apply_tp(
 
 
 def apply_compile(model: nn.Module):
-    """
-    Apply torch.compile to each TransformerBlock, which makes compilation efficient due to
-    repeated structure. Alternatively one can compile the whole model (after applying DP).
-    """
-    for layer_id, transformer_block in model.backbone.layers.named_children():
-        transformer_block = torch.compile(transformer_block)
-        model.backbone.layers.register_module(layer_id, transformer_block)
+    # """
+    # Apply torch.compile to each TransformerBlock, which makes compilation efficient due to
+    # repeated structure. Alternatively one can compile the whole model (after applying DP).
+    # """
+    # for layer_id, transformer_block in model.backbone.layers.named_children():
+    #     transformer_block = torch.compile(transformer_block)
+    #     model.backbone.layers.register_module(layer_id, transformer_block)
 
-    print("Compiling each TransformerBlock with torch.compile")
+    # print("Compiling each TransformerBlock with torch.compile")
+    return torch.compile(model)
 
 
 def apply_fsdp(
