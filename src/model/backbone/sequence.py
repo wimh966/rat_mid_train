@@ -75,6 +75,9 @@ class SequenceBackbone(Base):
         hidden_states = self.ln(hidden_states)
         return hidden_states
 
+    def get_fsdp_policy(self, ): # fsdp1
+        return {SequenceBlock}
+
     @property
     def d_input(self):
         return self.d_model

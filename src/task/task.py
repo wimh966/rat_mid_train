@@ -98,6 +98,13 @@ class LMTask(BaseTask):
         labels = labels.view(-1)
         return self.loss(preds, labels)
 
+    def get_fsdp_plicy(self,): # for fsdp1
+        auto_wrap_policy = functools.partial(
+            transformer_auto_wrap_policy,
+            transformer_layer_cls=self.backbone.get_fsdp_policy(),
+        )
+        return auto_wrap_policy
+
     @property
     def nparams(self, ):
         return self.embedding.nparams + self.backbone.nparams + self.head.nparams - (self.head.vocab_head.weight.numel() if self.tie_embedding else 0)

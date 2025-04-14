@@ -72,6 +72,7 @@ class ShardTrainer:
         else:
             self.dp_degree, self.dp_rank = 1, 0
 
+        self.set_seed(config.trainer.seed)
         self.build_dataloader()
         self.step = -1
         self.max_epoch = self.config.trainer.max_epoch
@@ -81,7 +82,6 @@ class ShardTrainer:
         self.max_step = self.max_epoch * len(self.train_loader) // self.gradient_accumulation_steps # before optimizers
 
         self.set_load_save()
-        self.set_seed(config.trainer.seed)
         self.build_task()
         # apply PT-D Tensor Parallel, activation checkpointing, torch.compile, Data Parallel
         self.task_wrapper = util_config.instantiate(

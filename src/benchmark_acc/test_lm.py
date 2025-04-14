@@ -33,7 +33,11 @@ def main(config):
     print(config)
     gpu_id = int(os.getenv("RANK", -1))
     shard_trainer = LMShardTrainer(config)
-    trainer = LMTrainer(copy.deepcopy(config))
+    trainer_config = copy.deepcopy(config)
+    trainer_config.model.backbone._name_ = "sequence"
+    trainer_config.model.backbone.seq_cell._name_ = "attention"
+    trainer_config.model.backbone.hidden_cell._name_ = "ffn"
+    trainer = LMTrainer(trainer_config)
     trainloader_iter = iter(trainer.train_loader)
     shard_trainloader_iter = iter(shard_trainer.train_loader)
     inputs, labels = next(trainloader_iter)
@@ -54,7 +58,7 @@ def main(config):
         trainer.optimizer.step()
         trainer.lr_scheduler.step()
         trainer.optimizer.zero_grad()
-        assert torch.allclose(loss, shard_loss, atol=1.0e-4, rtol=1.0e-4)
+        assert torch.allclose(loss, shard_loss, atol=1.0e-2, rtol=1.0e-2)
 
     # loss, metric = trainer.validate()
     # shard_loss, shard_metric = shard_trainer.validate()

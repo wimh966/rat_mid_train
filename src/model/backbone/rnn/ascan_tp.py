@@ -52,7 +52,7 @@ class RNNAscanTP(Base):
     def forward(self, hidden_states, cache: RNNCache=None, **kwargs):
         bs = hidden_states.shape[0]
         z, x, g = self.prepare_input(hidden_states) # (b l d)
-        new_x = pscan(g.unsqueeze(-1), ((1.0 - g) * x).unsqueeze(-1)).squeeze(-1)
+        new_x = ascan(g.unsqueeze(1), ((1.0 - g) * x).unsqueeze(1)).squeeze(1)
         if cache is not None: # (b, 1, d) 
             cache.cache[self.layer_id][cache.bs_start: cache.bs_start + bs].copy_(new_x[:, -1:, :])
         final_out = self.prepare_output(new_x, z)
