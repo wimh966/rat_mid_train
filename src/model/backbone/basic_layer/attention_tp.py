@@ -42,7 +42,7 @@ class AttentionTP(Base):
     def apply_rope(self, q, k, **kwargs): # (b a l p)
         rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
         if rotary_pos_emb is None:
-            return q, k
+            return NotImplementedError
         cos, sin = rotary_pos_emb
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[None, None, :, :], sin[None, None, :, :])
         return q_rope.to(k.dtype), k_rope.to(k.dtype)
