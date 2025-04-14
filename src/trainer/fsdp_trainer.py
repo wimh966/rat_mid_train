@@ -141,8 +141,20 @@ class FSDPTrainer:
             convert_load_ckpt.convert(self.task, self.config.trainer.pretrained_path)
         self.task = self.task.to(self.device).to(torch.float32)
 
-    def build_optimizers(self,):
-        self.optimizer = util_config.instantiate(optimizer_registry, self.config.optim.optimizer, self.task_wrapper.parameters())
+    def build_optimizers(self, ):
+        qk_params = []
+        other_params = []
+        for k, v in self.task_wrapper.named_parameters():
+            if "qk_proj" in k:
+                qk_params.append(v)
+            else:
+                other_params.append(v)
+        self.optimizer = optimizer_registry.get("adamw")(
+            [{'params': qk_params, 'lr': self.config.optim.optimizer.lr},
+            {'params': other_params, 'lr': 1.0e-6}],
+            betas=self.config.optim.optimizer.betas,
+            weight_decay=self.config.optim.optimizer.weight_decay)
+        # self.optimizer = util_config.instantiate(optimizer_registry, self.config.optim.optimizer, self.task_wrapper.parameters())
         if self.config.optim.lr_scheduler._name_ in ["cosine", "constant"]:
             self.config.optim.lr_scheduler.T_max = self.max_step
 

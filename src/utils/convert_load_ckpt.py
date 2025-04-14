@@ -4,7 +4,8 @@ from ..task.task import LMTask
 from ..model.embedding.embedding import LMEmbedding
 from ..model.head.head import LMHead
 from ..model.backbone.rnn import RNNPscan
-from ..model.backbone.basic_layer import FFN, Attention
+from ..model.backbone.basic_layer import FFN, Attention, AttentionMid
+from ..model.backbone.hybrid import HybridPscanRNNFullInterRoPEMid
 from transformers import AutoModelForCausalLM
 
 
@@ -114,8 +115,22 @@ def convert_from_structuredffn(task: LMTask, pretrained_path):
 
 def convert_from_sequence_models(task: LMTask, pretrained_path):
     ckpt = torch.load(pretrained_path, map_location="cuda")
-    task.load_state_dict(ckpt["task"])
-
+    d_model = task.backbone.d_model
+    state_dict = dict(task.named_parameters())
+    for k, v in ckpt["task"].items():
+        if isinstance(task.backbone.layers[0], AttentionMid):
+            if "in_proj" in k:
+                state_dict[k.replace("in_proj", "qk_proj")] = v
+            else:
+                state_dict[k] = v
+        elif isinstance(task.backbone.layers[0], HybridPscanRNNFullInterRoPEMid):
+            if "in_proj" in k:
+                state_dict[k] = v[: 3 * d_model]
+                state_dict[k.replace("in_proj", "qk_proj")] = v[3 * d_model:]
+            else:
+                state_dict[k] = v
+        else:
+            state_dict[k] = v
 
 def convert(task, pretrained_path):
     torch.serialization.add_safe_globals([EasyDict])
