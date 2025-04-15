@@ -16,7 +16,6 @@ data: # val: pg19 temp, and no mixing now
   global_batch_size: 128
   seq_len: 16384 # to test
   train:
-    tokenized_file_path: "/home/xwei/fake_path/dataset/fineweb_edu_long/llama-32768-44.bin"
     limit_tokens: ${eval:"10*10**9"}
   val:
     limit_tokens: -1
@@ -58,7 +57,7 @@ trainer:
   load_checkpoint: true
   save_checkpoint: true
   save_interval: 0.2
-  log_interval: 50
+  log_interval: 20
   eval_when_log: false
   dtype: bfloat16
   pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/attention.pth
