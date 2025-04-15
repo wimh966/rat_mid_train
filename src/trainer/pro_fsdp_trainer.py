@@ -78,7 +78,7 @@ class ProFSDPTrainer:
                                      use_orig_params=True,
             )
             if self.config.trainer.torch_compile:
-                self.task_wrapper = torch.compile(self.task_wrapper)
+                self.task_wrapper = torch.compile(self.task_wrapper, dynamic=True)
             print("FSDP module is {}".format(self.task_wrapper))
         self.build_optimizers()
         self.load_checkpoint()
@@ -148,7 +148,7 @@ class ProFSDPTrainer:
         input_params = []
         other_params = []
         for k, v in self.task_wrapper.named_parameters():
-            if "in_projproj" in k:
+            if "in_proj" in k:
                 input_params.append(v)
             else:
                 other_params.append(v)
