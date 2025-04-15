@@ -23,7 +23,7 @@ data: # val: pg19 temp, and no mixing now
 
 optim:
   optimizer:
-    lr: 2.0e-4
+    lr: [2.0e-4,2.0e-4]
     weight_decay: 0.1
     betas: [0.9,0.95]
   lr_scheduler:
