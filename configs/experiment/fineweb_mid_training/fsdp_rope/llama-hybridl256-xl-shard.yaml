@@ -1,0 +1,68 @@
+# @package _global_
+defaults:
+  - /data: fineweb_edu_long/llama
+  - /model/backbone: sequence
+  - /model/backbone/layer@model.backbone.seq_cell: hybrid_pscan_rnn_full_interrope_mid
+  - /model/backbone/layer@model.backbone.hidden_cell: ffn
+  - /model/head: lm
+  - /model/embedding: lm
+  - /model/embedding@model.embedding.pe: intraab_interrope
+  - /task: lm
+  - /optim/lr_scheduler: cosine
+  - /optim/optimizer: adamw
+  - _self_
+
+data: # val: pg19 temp, and no mixing now
+  global_batch_size: 128
+  seq_len: 16384
+  train:
+    limit_tokens: ${eval:"10*10**9"}
+  val:
+    limit_tokens: -1
+
+optim:
+  optimizer:
+    lr: [1.0e-5,1.0e-5]
+    weight_decay: 0.1
+    betas: [0.9,0.95]
+  lr_scheduler:
+    warmup_iter: 0.05 # keep the same with the pre-training
+    eta_min: 1.0e-7
+
+wandb:
+  job_type: fineweb_mid_training_fsdp_rope
+
+model:
+  embedding:
+    pe:
+      base: 500000
+  backbone:
+    num_layers: 24
+    d_model: 2048
+    dropout: 0.0
+    bias: false
+    ln: rmsnorm
+    init:
+      _name_: fixed
+      initializer_range: 0.02
+    seq_cell:
+      d_head: 128
+      chunk_size: 256
+
+task:
+  metric:
+    ignore_index: -100
+
+trainer:
+  global_batch_size: ${data.global_batch_size}
+  gradient_clipping: 1.0
+  max_epoch: 1
+  load_checkpoint: true
+  save_checkpoint: true
+  save_interval: 0.2
+  log_interval: 20
+  eval_when_log: false
+  dtype: bfloat16
+  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/hybridl256.pth
+  fsdp:
+    sharding_strategy: 1 # 1-> FULL_SHARD

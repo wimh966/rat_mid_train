@@ -64,5 +64,5 @@ trainer:
   fsdp:
     sharding_strategy: 1 # 1-> FULL_SHARD
   progressive:
-    step_ratio: [0.0, 0.3, 0.6]
+    step_ratio: [0.0, 0.21, 0.6]
     chunk_list: [16, 64, 256]
