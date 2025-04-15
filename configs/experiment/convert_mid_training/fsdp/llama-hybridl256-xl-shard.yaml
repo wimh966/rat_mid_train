@@ -23,12 +23,12 @@ data: # val: pg19 temp, and no mixing now
 
 optim:
   optimizer:
-    lr: 2.0e-5
+    lr: [1.0e-4,1.0e-5]
     weight_decay: 0.1
     betas: [0.9,0.95]
   lr_scheduler:
     warmup_iter: 0.05 # keep the same with the pre-training
-    eta_min: 1.0e-6
+    eta_min: 1.0e-7
 
 wandb:
   job_type: convert_mid_training
@@ -62,9 +62,8 @@ trainer:
   eval_when_log: false
   dtype: bfloat16
   pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/attention.pth
-  # fsdp:
-  #   sharding_strategy: 1 # 1-> FULL_SHARD
+  fsdp:
+    sharding_strategy: 1 # 1-> FULL_SHARD
   progressive:
     step_ratio: [0.0, 0.3, 0.6]
-    lr_list: [8.0e-4, 2.0e-4, 5.0e-5]
     chunk_list: [16, 64, 256]

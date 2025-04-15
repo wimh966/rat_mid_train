@@ -80,10 +80,6 @@ class Trainer:
                 self.task_wrapper = torch.compile(self.task_wrapper)
         self.set_logging()
         self.print_info()
-        if getattr(self.config.trainer, "progressive", False):
-            self.step_list = [self.max_step * x for x in self.config.trainer.progressive.step_ratio]
-            self.lr_list = self.config.trainer.progressive.lr_list
-            self.chunk_list = self.config.trainer.progressive.chunk_list
 
     def set_seed(self, seed):
         random.seed(seed)
@@ -138,8 +134,6 @@ class Trainer:
                                              dtype=torch.float32))
         if self.config.trainer.pretrained_path is not None:
             convert_load_ckpt.convert(self.task, self.config.trainer.pretrained_path)
-        elif self.config.trainer.progressive is not None:
-            convert_from_attention.convert_1B(self.task)
         self.task = self.task.to(self.device).to(torch.float32)
 
     def build_optimizers(self,):
@@ -151,34 +145,6 @@ class Trainer:
 
         self.lr_scheduler = util_config.instantiate(lr_scheduler_registry, self.config.optim.lr_scheduler, optimizer=self.optimizer) if self.max_step != 0 else None
         self.gradient_clipping = getattr(self.config.trainer, "gradient_clipping", False)
-
-    def set_progressive(self, step):
-        if not hasattr(self.config.trainer, "progressive") or step not in self.step_list:
-            return
-        ind = self.step_list.index(step)
-        for child in self.task_wrapper.module.backbone.layers.children():
-            child.seq_layer.chunk_size = self.chunk_list[ind]
-        self.task_wrapper = torch.nn.parallel.DistributedDataParallel(
-            self.task, device_ids=[self.local_rank], output_device=self.local_rank,
-            find_unused_parameters=True)  # we use self.task to show information, but task_wrapper for training and inference
-        if self.config.trainer.torch_compile:
-            self.task_wrapper = torch.compile(self.task_wrapper)
-        print("progressive at step {}, and the model becomes {}".format(step, self.task_wrapper))
-        seq_input_params = []
-        other_params = []
-        for k, v in self.task_wrapper.named_parameters():
-            if "seq_cell.in_proj" in k or "seq_cell.gate_bias" in k:
-                seq_input_params.append(v)
-            else:
-                other_params.append(v)
-        self.optimizer = optimizer_registry.get("adamw")(
-            [{'params': seq_input_params, 'lr': self.lr_list[ind]},
-            {'params': other_params, 'lr': self.lr_list[-1]}],
-            betas=self.config.optim.optimizer.betas,
-            weight_decay=self.config.optim.optimizer.weight_decay)
-        if self.config.optim.lr_scheduler._name_ in ["cosine", "constant"]:
-            self.config.optim.lr_scheduler.T_max = self.step_list[ind + 1] if ind < len(self.step_list) - 1 else self.max_step 
-        self.lr_scheduler = util_config.instantiate(lr_scheduler_registry, self.config.optim.lr_scheduler, optimizer=self.optimizer)
 
     def print_info(self, type="init"):
         if self.gpu_id not in [-1, 0]:
@@ -270,7 +236,6 @@ class Trainer:
         train_iterator = tqdm(range(self.step + 1, self.max_step), desc="Steps", disable=self.gpu_id not in [-1, 0])
         trainloader_iter = iter(self.train_loader)
         for i in range(0, self.step + 1):
-            self.set_progressive(i + 1)
             for j in range(self.gradient_accumulation_steps):
                 try:
                     next(trainloader_iter)
@@ -279,7 +244,6 @@ class Trainer:
                     next(trainloader_iter)
 
         for i in train_iterator:
-            self.set_progressive(self.step + 1)
             torch.cuda.synchronize()
             t0 = time.time()
             train_loss = 0.0

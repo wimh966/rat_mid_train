@@ -13,6 +13,7 @@ sys.path.insert(0, project_root)
 from src.trainer.lm_trainer import LMTrainer
 from src.trainer.lm_shard_trainer import LMShardTrainer
 from src.trainer.lm_fsdp_trainer import LMFSDPTrainer
+from src.trainer.lm_pro_fsdp_trainer import LMProFSDPTrainer
 from src.utils.registry import get_all_registries
 registries = get_all_registries()
 import src.model
@@ -32,7 +33,9 @@ for registry in registries:
 def main(config):
     print(config)
     gpu_id = int(os.getenv("RANK", -1))
-    if hasattr(config.trainer, "parallel"):
+    if hasattr(config.trainer, "progressive"):
+        trainer = LMProFSDPTrainer(config)
+    elif hasattr(config.trainer, "parallel"):
         trainer = LMShardTrainer(config)
     elif hasattr(config.trainer, "fsdp"):
         trainer = LMFSDPTrainer(config)
