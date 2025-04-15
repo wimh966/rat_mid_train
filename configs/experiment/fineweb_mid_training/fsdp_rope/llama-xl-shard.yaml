@@ -35,7 +35,7 @@ wandb:
 model:
   embedding:
     pe:
-      base: 500000
+      base: 40000
   backbone:
     num_layers: 24
     d_model: 2048
