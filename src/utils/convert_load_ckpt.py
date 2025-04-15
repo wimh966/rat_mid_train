@@ -114,23 +114,27 @@ def convert_from_structuredffn(task: LMTask, pretrained_path):
 
 
 def convert_from_sequence_models(task: LMTask, pretrained_path):
+    # for mid training
     ckpt = torch.load(pretrained_path, map_location="cuda")
     d_model = task.backbone.d_model
     state_dict = dict(task.named_parameters())
     for k, v in ckpt["task"].items():
-        if isinstance(task.backbone.layers[0], AttentionMid):
+        if "head" in k:
+            continue
+        if isinstance(task.backbone.layers[0].seq_layer, AttentionMid):
             if "in_proj" in k:
-                state_dict[k.replace("in_proj", "qk_proj")] = v
+                state_dict[k.replace("in_proj", "qk_proj")].data.copy_(v)
             else:
-                state_dict[k] = v
-        elif isinstance(task.backbone.layers[0], HybridPscanRNNFullInterRoPEMid):
+                state_dict[k].data.copy_(v)
+        elif isinstance(task.backbone.layers[0].seq_layer, HybridPscanRNNFullInterRoPEMid):
             if "in_proj" in k:
-                state_dict[k] = v[: 3 * d_model]
-                state_dict[k.replace("in_proj", "qk_proj")] = v[3 * d_model:]
+                state_dict[k].data.copy_(v[: 3 * d_model])
+                state_dict[k.replace("in_proj", "qk_proj")].data.copy_(v[3 * d_model:])
             else:
-                state_dict[k] = v
+                state_dict[k].data.copy_(v)
         else:
-            state_dict[k] = v
+            state_dict[k].data.copy_(v)
+
 
 def convert(task, pretrained_path):
     torch.serialization.add_safe_globals([EasyDict])
