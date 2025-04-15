@@ -1,6 +1,6 @@
 # @package _global_
 defaults:
-  - /data: fineweb_edu/llama_kuma
+  - /data: fineweb_edu/llama
   - /model/backbone: sequence_tp
   - /model/backbone/layer@model.backbone.seq_cell: hybrid_ascan_rnn_full_interrope_tp
   - /model/backbone/layer@model.backbone.hidden_cell: ffn_tp
@@ -27,7 +27,7 @@ optim:
     eta_min: 1.0e-6
 
 wandb:
-  job_type: fineweb_llama
+  job_type: fineweb_pretrain_tp
 
 model:
   backbone:
@@ -55,8 +55,7 @@ trainer:
   log_interval: 100
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /scratch/xwei/sequence_model/hybrid_rnn_l256_fineweb_edu_1B_100BT_tp.pth
-  # /claire-rcp-scratch/shared/xwei/models/sequence_models/hybrid_rnn_l256_fineweb_edu_1B_100BT_tp.pth
+  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/hybridl256_tp.pth
   parallel:
     _name_: parallelize_hybrid
     dp_shard_degree: -1

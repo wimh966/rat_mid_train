@@ -1,4 +1,4 @@
-_name_: fineweb_edu_long_llama
+_name_: fineweb_edu_long_llama # for mid_training
 seq_len: 16384
 ignore_input_index: 2
 num_bytes: 2
@@ -7,7 +7,7 @@ batch_size: 1
 global_batch_size: 128
 train:
   _name_: lm_ordered
-  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/fineweb_edu_long/llama-${..seq_len}-44.bin"
+  tokenized_file_path: "/home/xwei/fake_path/dataset/fineweb_edu_long/llama-${..seq_len}-44.bin"
   batch_size: ${..batch_size}
   global_batch_size: ${..global_batch_size}
   seq_len: ${..seq_len}
@@ -17,7 +17,7 @@ train:
   ignore_input_index: ${..ignore_input_index}
 val:
   _name_: lm_ordered
-  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/pg19/llama-test.bin"
+  tokenized_file_path: "/home/xwei/fake_path/dataset/pg19/llama-test.bin"
   batch_size: ${..batch_size}
   global_batch_size: ${..global_batch_size}
   seq_len: ${..seq_len}

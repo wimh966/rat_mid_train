@@ -2,7 +2,7 @@ defaults:
   - _self_
   - experiment: refinedweb/s
 
-base_dir: ../../exp
+base_dir: /home/xwei/fake_path/sequence_model
 wandb:
   entity: xiuying-wei
   project: sequence_model
@@ -24,7 +24,7 @@ trainer:
   seed: 1005
   load_checkpoint: false
   save_checkpoint: false
-  save_dir: /home/xwei/transformers/SSM/sequence_models/exp/ckpt/${..wandb.job_type}
+  save_dir: ${base_dir}/exp/ckpt/${wandb.job_type}
   save_interval: 0.1
   log_interval: 50
   eval_when_log: false

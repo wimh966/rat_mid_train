@@ -1,6 +1,6 @@
 # @package _global_
 defaults:
-  - /data: pg19/llama_kuma
+  - /data: pg19/llama
   - /model/backbone: sequence_tp
   - /model/backbone/layer@model.backbone.seq_cell: attention_tp
   - /model/backbone/layer@model.backbone.hidden_cell: ffn_tp
@@ -29,7 +29,7 @@ optim:
     eta_min: 1.0e-6
 
 wandb:
-  job_type: pg19_llama_tp
+  job_type: pg19_tp
 
 model:
   backbone:

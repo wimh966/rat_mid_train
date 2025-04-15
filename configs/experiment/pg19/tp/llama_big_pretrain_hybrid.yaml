@@ -28,7 +28,7 @@ optim:
     eta_min: 1.0e-6
 
 wandb:
-  job_type: pg19_llama_tp
+  job_type: pg19_tp
 
 model:
   backbone:

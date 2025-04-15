@@ -26,7 +26,7 @@ optim:
     warmup_iter: 0.0
 
 wandb:
-  job_type: long_sft_llama_tp
+  job_type: long_sft_tp
 
 model:
   backbone:
@@ -55,7 +55,7 @@ trainer:
   eval_when_log: false
   dtype: bfloat16
   torch_compile: true
-  pretrained_path: /claire-rcp-scratch/shared/xwei/models/sequence_models/attention_fineweb_edu_1B_100BT_tp.pth
+  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/attention_tp.pth
   parallel:
     _name_: parallelize_attention
     dp_shard_degree: -1

@@ -16,21 +16,21 @@ data: # val: pg19 temp, and no mixing now
   global_batch_size: 128
   seq_len: 16384
   train:
-    limit_tokens: ${eval:"10*10**9"}
+    limit_tokens: ${eval:"5*10**9"}
   val:
     limit_tokens: -1
 
 optim:
   optimizer:
-    lr: 1.0e-5
+    lr: [1.0e-5,1.0e-6]
     weight_decay: 0.1
     betas: [0.9,0.95]
   lr_scheduler:
     warmup_iter: 0.05 # keep the same with the pre-training
-    eta_min: 1.0e-6
+    eta_min: 1.0e-7
 
 wandb:
-  job_type: fineweb_llama_fsdp
+  job_type: fineweb_mid_training_fsdp
 
 model:
   backbone:
@@ -55,9 +55,9 @@ trainer:
   load_checkpoint: true
   save_checkpoint: true
   save_interval: 0.2
-  log_interval: 50
+  log_interval: 20
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /claire-rcp-scratch/shared/xwei/models/sequence_models/attention_fineweb_edu_1B_100BT.pth
+  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/attention.pth
   fsdp:
     sharding_strategy: 1 # 1-> FULL_SHARD

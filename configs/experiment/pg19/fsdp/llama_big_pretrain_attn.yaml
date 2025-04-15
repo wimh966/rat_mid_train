@@ -29,7 +29,7 @@ optim:
     eta_min: 1.0e-6
 
 wandb:
-  job_type: pg19_llama_fsdp
+  job_type: pg19_fsdp
 
 model:
   backbone:
@@ -52,7 +52,6 @@ trainer:
   load_checkpoint: true
   save_checkpoint: true
   log_interval: 50
-  save_dir: ${base_dir}/new_ckpt/
   eval_when_log: false
   dtype: bfloat16
   fsdp:

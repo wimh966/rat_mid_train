@@ -26,7 +26,7 @@ name2torchdtype = {
     "float16": torch.float16,
     "bfloat16": torch.bfloat16,
 }
-
+# for mid_training
 
 class WandbLog:
 
@@ -150,8 +150,8 @@ class FSDPTrainer:
             else:
                 other_params.append(v)
         self.optimizer = optimizer_registry.get("adamw")(
-            [{'params': qk_params, 'lr': self.config.optim.optimizer.lr},
-            {'params': other_params, 'lr': 1.0e-6}],
+            [{'params': qk_params, 'lr': self.config.optim.optimizer.lr[0]},
+            {'params': other_params, 'lr': self.config.optim.optimizer.lr[-1]}],
             betas=self.config.optim.optimizer.betas,
             weight_decay=self.config.optim.optimizer.weight_decay)
         # self.optimizer = util_config.instantiate(optimizer_registry, self.config.optim.optimizer, self.task_wrapper.parameters())

@@ -26,7 +26,7 @@ optim:
     warmup_iter: 0.0
 
 wandb:
-  job_type: long_sft_llama
+  job_type: long_sft
 
 model:
   backbone:
@@ -56,7 +56,7 @@ trainer:
   eval_when_log: false
   dtype: bfloat16
   torch_compile: true
-  pretrained_path: /claire-rcp-scratch/shared/xwei/models/sequence_models/hybrid_rnn_l256_fineweb_edu_1B_100BT.pth
+  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/hybridl256.pth
   parallel:
     _name_: parallelize_hybrid
     dp_shard_degree: -1

@@ -6,8 +6,8 @@ batch_size: 1
 global_batch_size: 1
 train:
   _name_: sft_random
-  tokenized_input_path: /claire-rcp-scratch/shared/xwei/dataset/long_sft/llama-train-${..seq_len}-inputs.bin
-  tokenized_label_path: /claire-rcp-scratch/shared/xwei/dataset/long_sft/llama-train-${..seq_len}-labels.bin
+  tokenized_input_path: /home/xwei/fake_path/dataset/long_sft/llama-train-${..seq_len}-inputs.bin
+  tokenized_label_path: /home/xwei/fake_path/dataset/long_sft/llama-train-${..seq_len}-labels.bin
   num_bytes: ${..num_bytes}
   batch_size: ${..batch_size}
   global_batch_size: ${..global_batch_size}
@@ -17,8 +17,8 @@ train:
   seed: 0
 val:
   _name_: sft_ordered
-  tokenized_input_path: /claire-rcp-scratch/shared/xwei/dataset/long_sft/llama-test-${..seq_len}-inputs.bin
-  tokenized_label_path: /claire-rcp-scratch/shared/xwei/dataset/long_sft/llama-test-${..seq_len}-labels.bin
+  tokenized_input_path: /home/xwei/fake_path/dataset/long_sft/llama-test-${..seq_len}-inputs.bin
+  tokenized_label_path: /home/xwei/fake_path/dataset/long_sft/llama-test-${..seq_len}-labels.bin
   batch_size: ${..batch_size}
   global_batch_size: ${..global_batch_size}
   seq_len: ${..seq_len}
