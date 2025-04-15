@@ -122,7 +122,8 @@ class FSDPTrainer:
         self.save_interval = int(self.max_step * getattr(self.config.trainer, "save_interval", 0.1))
         task_long_name = task_registry.get(self.config.task._name_).get_ckpt_name(self.config.task, self.config.model)
         data_long_name = self.config.data._name_ + str(self.config.data.seq_len)
-        self.save_dir = os.path.join(self.config.trainer.save_dir, data_long_name + "-" + task_long_name, str(self.config.optim.optimizer.lr).replace(".", "x"))
+        lr_name = str(self.config.optim.optimizer.lr[0]).replace(".", "x") + str(self.config.optim.optimizer.lr[1]).replace(".", "x")
+        self.save_dir = os.path.join(self.config.trainer.save_dir, data_long_name + "-" + task_long_name, lr_name)
         print("plan to save or load checkpoint in {} for each {} step".format(self.save_dir, self.save_interval))
         if not os.path.exists(self.save_dir) and self.is_save_checkpoint and self.gpu_id == 0:
             os.makedirs(self.save_dir)
