@@ -2,11 +2,11 @@
 defaults:
   - /data: fineweb_edu_long/llama
   - /model/backbone: sequence
-  - /model/backbone/layer@model.backbone.seq_cell: hybrid_pscan_rnn_full_interrope_mid
+  - /model/backbone/layer@model.backbone.seq_cell: hybrid_pscan_rnn_full_interrope
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
   - /model/head: lm
   - /model/embedding: lm
-  - /model/embedding@model.embedding.pe: intraab_interrope
+  - /model/embedding@model.embedding.pe: interrope
   - /task: lm
   - /optim/lr_scheduler: cosine
   - /optim/optimizer: adamw
@@ -22,20 +22,17 @@ data: # val: pg19 temp, and no mixing now
 
 optim:
   optimizer:
-    lr: [1.0e-5,1.0e-5]
+    lr: 2.0e-5  # from 8.0e-4 to 1.0e-5
     weight_decay: 0.1
     betas: [0.9,0.95]
   lr_scheduler:
     warmup_iter: 0.05 # keep the same with the pre-training
-    eta_min: 1.0e-7
+    eta_min: 1.0e-6
 
 wandb:
-  job_type: fineweb_mid_training_fsdp_rope
+  job_type: fineweb_mid_training_fsdp
 
 model:
-  embedding:
-    pe:
-      base: 40000
   backbone:
     num_layers: 24
     d_model: 2048
@@ -47,7 +44,7 @@ model:
       initializer_range: 0.02
     seq_cell:
       d_head: 128
-      chunk_size: 256
+      chunk_size: 16
 
 task:
   metric:
@@ -63,6 +60,6 @@ trainer:
   log_interval: 20
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/hybridl256.pth
+  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/hybridl16.pth
   fsdp:
     sharding_strategy: 1 # 1-> FULL_SHARD

@@ -87,7 +87,6 @@ class FSDPTrainer:
 
     def set_seed(self, seed):
         random.seed(seed)
-        os.environ["PYTHONHASHSEED"] = str(seed)
         np.random.seed(seed)
         torch.manual_seed(seed)
         torch.cuda.manual_seed(seed)
@@ -122,8 +121,7 @@ class FSDPTrainer:
         self.save_interval = int(self.max_step * getattr(self.config.trainer, "save_interval", 0.1))
         task_long_name = task_registry.get(self.config.task._name_).get_ckpt_name(self.config.task, self.config.model)
         data_long_name = self.config.data._name_ + str(self.config.data.seq_len)
-        lr_name = str(self.config.optim.optimizer.lr[0]).replace(".", "x") + str(self.config.optim.optimizer.lr[1]).replace(".", "x")
-        self.save_dir = os.path.join(self.config.trainer.save_dir, data_long_name + "-" + task_long_name, lr_name)
+        self.save_dir = os.path.join(self.config.trainer.save_dir, data_long_name + "-" + task_long_name, str(self.config.optim.optimizer.lr).replace(".", "x"))
         print("plan to save or load checkpoint in {} for each {} step".format(self.save_dir, self.save_interval))
         if not os.path.exists(self.save_dir) and self.is_save_checkpoint and self.gpu_id == 0:
             os.makedirs(self.save_dir)
@@ -143,19 +141,7 @@ class FSDPTrainer:
         self.task = self.task.to(self.device).to(torch.float32)
 
     def build_optimizers(self, ):
-        qk_params = []
-        other_params = []
-        for k, v in self.task_wrapper.named_parameters():
-            if "qk_proj" in k:
-                qk_params.append(v)
-            else:
-                other_params.append(v)
-        self.optimizer = optimizer_registry.get("adamw")(
-            [{'params': qk_params, 'lr': self.config.optim.optimizer.lr[0]},
-            {'params': other_params, 'lr': self.config.optim.optimizer.lr[-1]}],
-            betas=self.config.optim.optimizer.betas,
-            weight_decay=self.config.optim.optimizer.weight_decay)
-        # self.optimizer = util_config.instantiate(optimizer_registry, self.config.optim.optimizer, self.task_wrapper.parameters())
+        self.optimizer = util_config.instantiate(optimizer_registry, self.config.optim.optimizer, self.task_wrapper.parameters())
         if self.config.optim.lr_scheduler._name_ in ["cosine", "constant"]:
             self.config.optim.lr_scheduler.T_max = self.max_step
 

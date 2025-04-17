@@ -4,8 +4,7 @@ from ..task.task import LMTask
 from ..model.embedding.embedding import LMEmbedding
 from ..model.head.head import LMHead
 from ..model.backbone.rnn import RNNPscan
-from ..model.backbone.basic_layer import FFN, Attention, AttentionMid, AttentionMid2
-from ..model.backbone.hybrid import HybridPscanRNNFullInterRoPEMid, HybridPscanRNNFullInterRoPEMid2
+from ..model.backbone.basic_layer import FFN, Attention
 from transformers import AutoModelForCausalLM
 
 
@@ -116,38 +115,7 @@ def convert_from_structuredffn(task: LMTask, pretrained_path):
 def convert_from_sequence_models(task: LMTask, pretrained_path):
     # for mid training
     ckpt = torch.load(pretrained_path, map_location="cuda")
-    d_model = task.backbone.d_model
-    state_dict = dict(task.named_parameters())
-    for k, v in ckpt["task"].items():
-        if "head" in k:
-            continue
-        if isinstance(task.backbone.layers[0].seq_layer, AttentionMid):
-            if "in_proj" in k:
-                state_dict[k.replace("in_proj", "qk_proj")].data.copy_(v)
-            else:
-                state_dict[k].data.copy_(v)
-        elif isinstance(task.backbone.layers[0].seq_layer, AttentionMid2):
-            if "in_proj" in k:
-                state_dict[k.replace("in_proj", "qk_proj")].data.copy_(v[d_model:])
-                state_dict[k.replace("in_proj", "v_proj")].data.copy_(v[:d_model])
-            else:
-                state_dict[k].data.copy_(v)
-        elif isinstance(task.backbone.layers[0].seq_layer, HybridPscanRNNFullInterRoPEMid):
-            if "in_proj" in k:
-                state_dict[k].data.copy_(v[: 3 * d_model])
-                state_dict[k.replace("in_proj", "qk_proj")].data.copy_(v[3 * d_model:])
-            else:
-                state_dict[k].data.copy_(v)
-        elif isinstance(task.backbone.layers[0].seq_layer, HybridPscanRNNFullInterRoPEMid2):
-            if "in_proj" in k:
-                state_dict[k].data[: d_model] = v[:d_model]
-                state_dict[k].data[d_model: ] = v[2 * d_model: 3 * d_model]
-                state_dict[k.replace("in_proj", "qk_proj")].data[:d_model] = v[d_model: 2 * d_model]
-                state_dict[k.replace("in_proj", "qk_proj")].data[d_model:] = v[3 * d_model:]
-            else:
-                state_dict[k].data.copy_(v)
-        else:
-            state_dict[k].data.copy_(v)
+    task.load_state_dict(ckpt['task'])
 
 
 def convert(task, pretrained_path):

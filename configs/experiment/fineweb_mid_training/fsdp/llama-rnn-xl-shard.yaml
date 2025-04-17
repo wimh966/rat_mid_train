@@ -22,12 +22,12 @@ data: # val: pg19 temp, and no mixing now
 
 optim:
   optimizer:
-    lr: [1.0e-5,1.0e-6]
+    lr: 1.0e-5
     weight_decay: 0.1
     betas: [0.9,0.95]
   lr_scheduler:
     warmup_iter: 0.05 # keep the same with the pre-training
-    eta_min: 1.0e-7
+    eta_min: 1.0e-6
 
 wandb:
   job_type: fineweb_mid_training_fsdp
@@ -42,8 +42,6 @@ model:
     init:
       _name_: fixed
       initializer_range: 0.02
-    seq_cell:
-      d_head: 128
 task:
   metric:
     ignore_index: -100
