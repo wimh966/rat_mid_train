@@ -13,7 +13,7 @@ from omegaconf import OmegaConf
 import torch.distributed as dist
 import torch.profiler as tp
 from ..utils import config as util_config
-from ..utils import convert_load_ckpt, convert_from_attention
+from ..utils import convert_load_ckpt
 from ..utils.registry import (
     data_registry,
     task_registry,
