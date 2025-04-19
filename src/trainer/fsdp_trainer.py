@@ -2,6 +2,7 @@ import random
 import os
 import glob
 import time
+from contextlib import nullcontext
 from tqdm import tqdm
 import wandb
 import numpy as np
@@ -242,12 +243,14 @@ class FSDPTrainer:
                 except StopIteration:
                     trainloader_iter = iter(self.train_loader)
                     inputs, labels, *extra_args = next(trainloader_iter)
-                inputs = inputs.to("cuda", non_blocking=True)
-                labels = labels.to("cuda", non_blocking=True)
-                loss, _ = self.forward(inputs, labels)
-                loss = loss / self.gradient_accumulation_steps
-                train_loss = train_loss + loss.item()
-                loss.backward()
+                ctx_fn = self.task_wrapper.no_sync if micro_step < self.gradient_accumulation_steps - 1 else nullcontext
+                with ctx_fn():
+                    inputs = inputs.to("cuda", non_blocking=True)
+                    labels = labels.to("cuda", non_blocking=True)
+                    loss, _ = self.forward(inputs, labels)
+                    loss = loss / self.gradient_accumulation_steps
+                    train_loss = train_loss + loss.item()
+                    loss.backward()
             # finish the step
             if self.gradient_clipping is not False:
                 self.task_wrapper.clip_grad_norm_(self.gradient_clipping)
@@ -260,9 +263,10 @@ class FSDPTrainer:
             self.step += 1
             if (self.step + 1) % self.log_interval == 0:
                 val_loss, val_metric = (self.validate() if self.config.trainer.eval_when_log else (0.0, 0.0))
-                self.task_wrapper.train()
+                train_loss = torch.tensor(train_loss, device="cuda")
+                dist.all_reduce(train_loss, op=dist.ReduceOp.SUM)
                 self.logging_metrics.update({
-                    "train_loss": round(train_loss, 4),
+                    "train_loss": round(train_loss.item() / self.ngpus, 4),
                     "val_loss": round(val_loss, 4),
                     f"val_{self.config.task.metric._name_}": val_metric,
                     "step": self.step,
@@ -272,5 +276,6 @@ class FSDPTrainer:
                 )
                 if self.gpu_id in [-1, 0]:
                     self.wandblog.record(self.logging_metrics) if self.config.wandb_use else print(self.logging_metrics)
+                self.task_wrapper.train()
 
             self.save_checkpoint(**{"resume_step": self.step})

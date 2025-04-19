@@ -66,4 +66,6 @@ class LMEmbedding(Base):
 
     @staticmethod
     def get_ckpt_name(model_config):
+        if hasattr(model_config.pe, "base"):
+            return model_config._name_ + f"pos{model_config.pe._name_}" + f"{model_config.pe.base}"
         return model_config._name_ + f"pos{model_config.pe._name_}"

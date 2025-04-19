@@ -4,6 +4,7 @@ import glob
 import time
 from tqdm import tqdm
 import wandb
+from contextlib import nullcontext
 import shutil
 import numpy as np
 import torch
@@ -75,7 +76,7 @@ class Trainer:
         if self.gpu_id != -1:
             self.task_wrapper = torch.nn.parallel.DistributedDataParallel(
                 self.task, device_ids=[self.local_rank], output_device=self.local_rank,
-                find_unused_parameters=True)  # we use self.task to show information, but task_wrapper for training and inference
+                find_unused_parameters=False)  # we use self.task to show information, but task_wrapper for training and inference
             if self.config.trainer.torch_compile:
                 self.task_wrapper = torch.compile(self.task_wrapper)
         self.set_logging()
@@ -208,25 +209,6 @@ class Trainer:
     def validate(self, ):
         pass
 
-    def speed(self, ):
-        self.task_wrapper.train()
-        trainloader_iter = iter(self.train_loader)
-        inputs, labels, *extra_args = next(trainloader_iter)
-        self.optimizer.zero_grad()
-
-        with tp.profile(schedule=tp.schedule(wait=2, warmup=2, active=6, repeat=1),
-                        on_trace_ready=tp.tensorboard_trace_handler("../../exp/speed/"),
-                        record_shapes=True,
-                        profile_memory=True,
-                        with_stack=True) as prof:
-            for idx in range(10):
-                self.optimizer.zero_grad()
-                loss, _ = self.forward(inputs, labels)
-                loss.backward()
-                self.optimizer.step()
-                self.lr_scheduler.step()
-                prof.step()  # Update profiler
-
     def train(self, ):
         if self.step >= self.max_step - 1:
             return
@@ -253,12 +235,14 @@ class Trainer:
                 except StopIteration:
                     trainloader_iter = iter(self.train_loader)
                     inputs, labels, *extra_args = next(trainloader_iter)
-                inputs = inputs.to("cuda", non_blocking=True)
-                labels = labels.to("cuda", non_blocking=True)
-                loss, _ = self.forward(inputs, labels)
-                loss = loss / self.gradient_accumulation_steps
-                train_loss = train_loss + loss.item()
-                loss.backward()
+                ctx_fn = self.task_wrapper.no_sync if micro_step < self.gradient_accumulation_steps - 1 else nullcontext
+                with ctx_fn():
+                    inputs = inputs.to("cuda", non_blocking=True)
+                    labels = labels.to("cuda", non_blocking=True)
+                    loss, _ = self.forward(inputs, labels)
+                    loss = loss / self.gradient_accumulation_steps
+                    train_loss = train_loss + loss.item()
+                    loss.backward()
             # finish the step
             if self.gradient_clipping is not False:
                 torch.nn.utils.clip_grad_norm_(self.task.parameters(), self.gradient_clipping)
@@ -271,9 +255,10 @@ class Trainer:
             self.step += 1
             if (self.step + 1) % self.log_interval == 0:
                 val_loss, val_metric = (self.validate() if self.config.trainer.eval_when_log else (0.0, 0.0))
-                self.task_wrapper.train()
+                train_loss = torch.tensor(train_loss, device="cuda")
+                dist.all_reduce(train_loss, op=dist.ReduceOp.SUM)
                 self.logging_metrics.update({
-                    "train_loss": round(train_loss, 4),
+                    "train_loss": round(train_loss.item() / self.ngpus, 4),
                     "val_loss": round(val_loss, 4),
                     f"val_{self.config.task.metric._name_}": val_metric,
                     "step": self.step,
@@ -283,5 +268,6 @@ class Trainer:
                 )
                 if self.gpu_id in [-1, 0]:
                     self.wandblog.record(self.logging_metrics) if self.config.wandb_use else print(self.logging_metrics)
+                self.task_wrapper.train()
 
             self.save_checkpoint(**{"resume_step": self.step})
