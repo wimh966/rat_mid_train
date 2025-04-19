@@ -1,6 +1,6 @@
 # @package _global_
 defaults:
-  - /data: long_sft/llama
+  - /data: fineweb_edu_long/llama
   - /model/backbone: sequence
   - /model/backbone/layer@model.backbone.seq_cell: rnn_pscan
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
@@ -8,25 +8,29 @@ defaults:
   - /model/embedding: lm
   - /model/embedding@model.embedding.pe: empty
   - /task: lm
-  - /optim/lr_scheduler: constant
+  - /optim/lr_scheduler: cosine
   - /optim/optimizer: adamw
   - _self_
 
-data:
-  global_batch_size: 64
-  batch_size: 1
+data: # val: pg19 temp, and no mixing now
+  global_batch_size: 128
   seq_len: 16384
+  train:
+    limit_tokens: 0
+  val:
+    limit_tokens: -1
 
 optim:
   optimizer:
-    lr: 3.0e-5
-    weight_decay: 0.0
-    betas: [0.9,0.999]
+    lr: 1.0e-5
+    weight_decay: 0.1
+    betas: [0.9,0.95]
   lr_scheduler:
-    warmup_iter: 0.0
+    warmup_iter: 0.05
+    eta_min: 1.0e-6
 
 wandb:
-  job_type: long_sft
+  job_type: pg19_val_pretrain
 
 model:
   backbone:
@@ -38,8 +42,6 @@ model:
     init:
       _name_: fixed
       initializer_range: 0.02
-    seq_cell:
-      d_head: 128
 task:
   metric:
     ignore_index: -100
@@ -47,22 +49,15 @@ task:
 trainer:
   global_batch_size: ${data.global_batch_size}
   gradient_clipping: 1.0
-  max_epoch: 2
-  load_checkpoint: true
-  save_checkpoint: true
-  save_interval: 0.1
-  log_interval: 50
+  max_epoch: 1
+  load_checkpoint: false
+  save_checkpoint: false
+  save_interval: 0.2
+  log_interval: 20
   eval_when_log: false
   dtype: bfloat16
-  torch_compile: true
   pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/rnn.pth
-  parallel:
-    _name_: parallelize_rnn
-    dp_shard_degree: -1
-    dp_replicate_degree: 1
-    tp_degree: 1
-    disable_loss_parallel: true
-    torch_compile: {..torch_compile}
-    enable_cpu_offload: false # always false, otherwise there's sth. to be changed in the code. ?backend
-    fsdp_reshard_after_forward: default
-    enable_compiled_autograd: false
+  fsdp:
+    sharding_strategy: 1 # 1-> FULL_SHARD
+
+wandb_use: false

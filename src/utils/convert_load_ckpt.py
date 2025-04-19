@@ -115,7 +115,14 @@ def convert_from_structuredffn(task: LMTask, pretrained_path):
 def convert_from_sequence_models(task: LMTask, pretrained_path):
     # for mid training
     ckpt = torch.load(pretrained_path, map_location="cuda")
-    task.load_state_dict(ckpt['task'])
+    state_dict = ckpt['task']
+    new_state_dict = {}
+    for k, v in state_dict.items():
+        if "_orig_mod." in k:
+            new_state_dict[k.replace("_orig_mod.", "")] = v
+        else:
+            new_state_dict[k] = v
+    task.load_state_dict(new_state_dict)
 
 
 def convert(task, pretrained_path):

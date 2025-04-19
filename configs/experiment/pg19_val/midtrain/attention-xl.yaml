@@ -1,9 +1,9 @@
 # @package _global_
 defaults:
-  - /data: fineweb_edu/llama
-  - /model/backbone: sequence_tp
-  - /model/backbone/layer@model.backbone.seq_cell: attention_tp
-  - /model/backbone/layer@model.backbone.hidden_cell: ffn_tp
+  - /data: fineweb_edu_long/llama
+  - /model/backbone: sequence
+  - /model/backbone/layer@model.backbone.seq_cell: attention
+  - /model/backbone/layer@model.backbone.hidden_cell: ffn
   - /model/head: lm
   - /model/embedding: lm
   - /model/embedding@model.embedding.pe: rope
@@ -12,21 +12,25 @@ defaults:
   - /optim/optimizer: adamw
   - _self_
 
-data:
-  global_batch_size: 512
+data: # val: pg19 temp, and no mixing now
+  global_batch_size: 128
+  seq_len: 16384
   train:
     limit_tokens: 0
+  val:
+    limit_tokens: -1
+
 optim:
   optimizer:
-    lr: 8.0e-4
+    lr: 2.0e-5
     weight_decay: 0.1
     betas: [0.9,0.95]
   lr_scheduler:
-    warmup_iter: 0.05
+    warmup_iter: 0.05 # keep the same with the pre-training
     eta_min: 1.0e-6
 
 wandb:
-  job_type: fineweb_pretrain_tp
+  job_type: pg19_val_midtrain
 
 model:
   backbone:
@@ -50,17 +54,12 @@ trainer:
   max_epoch: 1
   load_checkpoint: false
   save_checkpoint: false
-  log_interval: 100
+  save_interval: 0.2
+  log_interval: 20
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/attention_tp.pth
-  parallel:
-    _name_: parallelize_attention
-    dp_shard_degree: -1
-    dp_replicate_degree: 1
-    tp_degree: 2
-    disable_loss_parallel: true
-    torch_compile: {..torch_compile}
-    enable_cpu_offload: false # always false, otherwise there's sth. to be changed in the code. ?backend
-    fsdp_reshard_after_forward: default
-    enable_compiled_autograd: false
+  pretrained_path: /home/xwei/fake_path/sequence_model/exp/ckpt/fineweb_mid_training_fsdp/attention_${data.train.seq_len}.pth
+  fsdp:
+    sharding_strategy: 1 # 1-> FULL_SHARD
+
+wandb_use: false
