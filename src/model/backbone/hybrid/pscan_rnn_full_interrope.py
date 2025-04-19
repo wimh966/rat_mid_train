@@ -50,7 +50,7 @@ class HybridPscanRNNFullInterRoPE(Base):
             self.gate_bias.data = torch.log(self.gate_bias.data)
 
     def apply_rope(self, q, k, **kwargs):
-        rotary_pos_emb = kwargs.get("rotary_pos_emb", None) # (b a l p)
+        rotary_pos_emb = kwargs.get("interrope", None) # (b a l p)
         if rotary_pos_emb is None:
             return q, k
         cos, sin = rotary_pos_emb

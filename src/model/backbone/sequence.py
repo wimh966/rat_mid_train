@@ -5,6 +5,8 @@ from typing import Any, Callable, Dict, List, Optional, Tuple, Union
 import copy
 from ...utils.registry import norm_registry, backbone_registry, layer_registry
 from ...utils import config as util_config
+from .basic_layer.attention import Attention
+from .hybrid.pscan_rnn_full_interrope import HybridPscanRNNFullInterRoPE
 from ..base import Base
 
 
@@ -18,7 +20,22 @@ class SequenceBlock(nn.Module):
         **kwargs,
     ):
         super().__init__()
-        self.seq_layer = util_config.instantiate(layer_registry, seq_cell, **kwargs)
+        if seq_cell._name_ == "interleave":
+            layer_id = kwargs.get("layer_id", 0)
+            if layer_id % 2 == 0:
+                self.seq_layer = Attention(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.init, seq_cell.ln, layer_id=layer_id)
+            else:
+                self.seq_layer = HybridPscanRNNFullInterRoPE(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.chunk_size,
+                                                             seq_cell.ngroups, seq_cell.init, layer_id=layer_id)
+        elif seq_cell._name_ == "half":
+            layer_id = kwargs.get("layer_id", 0)
+            if layer_id < kwargs.get("num_layers", 0) // 2:
+                self.seq_layer = Attention(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.init, seq_cell.ln, layer_id=layer_id)
+            else:
+                self.seq_layer = HybridPscanRNNFullInterRoPE(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.chunk_size,
+                                                             seq_cell.ngroups, seq_cell.init, layer_id=layer_id)
+        else: 
+            self.seq_layer = util_config.instantiate(layer_registry, seq_cell, **kwargs)
         self.hidden_layer = util_config.instantiate(layer_registry, hidden_cell, **kwargs)
 
     def forward(self, hidden_states, cache=None, **kwargs):
@@ -52,7 +69,7 @@ class SequenceBackbone(Base):
         self.d_model = d_model
         self.init = init
         self.layers = nn.ModuleList(
-            [SequenceBlock(seq_cell, hidden_cell, layer_id=i, **kwargs) for i in range(num_layers)]
+            [SequenceBlock(seq_cell, hidden_cell, layer_id=i, num_layers=num_layers, **kwargs) for i in range(num_layers)]
         )
         self.ln = norm_registry[ln](d_model, eps=1.0e-6)
         self.init_weights(init)
@@ -88,6 +105,7 @@ class SequenceBackbone(Base):
 
     @staticmethod
     def get_ckpt_name(model_config):
+        seq_cell_name = model_config.seq_cell._name_ if model_config.seq_cell._name_ not in ["interleave", "half"] else "hybrid_pscan_rnn_full_interrope"
         return (
             model_config._name_
             + "d"
@@ -95,7 +113,7 @@ class SequenceBackbone(Base):
             + "l"
             + f"{model_config.num_layers}"
             + "-"
-            + layer_registry.get(model_config.seq_cell._name_).get_ckpt_name(model_config.seq_cell)
+            + layer_registry.get(seq_cell_name).get_ckpt_name(model_config.seq_cell)
             + "-"
             + layer_registry.get(model_config.hidden_cell._name_).get_ckpt_name(model_config.hidden_cell)
         )

@@ -1,6 +1,6 @@
 # @package _global_
 defaults:
-  - /data: fineweb_edu/llama
+  - /data: fineweb_edu/llama_swissai
   - /model/backbone: sequence
   - /model/backbone/layer@model.backbone.seq_cell: hybrid_pscan_rnn_full_interrope
   - /model/backbone/layer@model.backbone.hidden_cell: ffn

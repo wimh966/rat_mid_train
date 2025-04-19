@@ -41,7 +41,7 @@ class IntraAbInterRoPE(nn.Module):
         cos = self.cos_cached.unsqueeze(-2).repeat(1, self.chunk_size, 1).flatten(0, 1)
         sin = self.sin_cached.unsqueeze(-2).repeat(1, self.chunk_size, 1).flatten(0, 1)
         return pe, \
-            {"rotary_pos_emb": (cos[seq_start: seq_end], sin[seq_start: seq_end])}
+            {"interrope": (cos[seq_start: seq_end], sin[seq_start: seq_end])}
 
     def step(self, seq_start, seq_end, device, dtype):
         end_id = (seq_end - 1) // self.chunk_size
@@ -50,7 +50,7 @@ class IntraAbInterRoPE(nn.Module):
             self._set_cos_sin_cache_rope(self.max_num_chunk, device, dtype)
 
         pe = self.ab_wpe(torch.tensor([seq_start % self.chunk_size], device=device, dtype=torch.long))
-        return pe, {"rotary_pos_emb": (self.cos_cached[end_id: end_id + 1].to(device=device, dtype=dtype),
+        return pe, {"interrope": (self.cos_cached[end_id: end_id + 1].to(device=device, dtype=dtype),
                                        self.sin_cached[end_id: end_id + 1].to(device=device, dtype=dtype))}
 
 
@@ -77,13 +77,13 @@ class IntraRoPE(nn.Module):
     def forward(self, seq_start, seq_end, device, dtype):
         # intra rope also needs to be adjusted in the code itself
         return None, \
-            {"rotary_pos_emb": (self.cos_cached[: self.chunk_size].to(device=device, dtype=dtype),
+            {"intrarope": (self.cos_cached[: self.chunk_size].to(device=device, dtype=dtype),
                                 self.sin_cached[: self.chunk_size].to(device=device, dtype=dtype))}
 
     def step(self, seq_start, seq_end, device, dtype):
         st = seq_start % self.chunk_size
         return None, \
-            {"rotary_pos_emb": (self.cos_cached[st: st + 1].to(device=device, dtype=dtype),
+            {"intrarope": (self.cos_cached[st: st + 1].to(device=device, dtype=dtype),
                                 self.sin_cached[st: st + 1].to(device=device, dtype=dtype))}
 
 
@@ -114,15 +114,32 @@ class InterRoPE(nn.Module):
             self._set_cos_sin_cache_rope(self.max_num_chunk, device, dtype)
         cos = self.cos_cached.unsqueeze(-2).repeat(1, self.chunk_size, 1).flatten(0, 1)
         sin = self.sin_cached.unsqueeze(-2).repeat(1, self.chunk_size, 1).flatten(0, 1)
-        return None, {"rotary_pos_emb": (cos[seq_start: seq_end], sin[seq_start: seq_end])}
+        return None, {"interrope": (cos[seq_start: seq_end], sin[seq_start: seq_end])}
 
     def step(self, seq_start, seq_end, device, dtype):
         end_id = (seq_end - 1) // self.chunk_size
         if end_id >= self.max_num_chunk:
             self.max_num_chunk = end_id + 1
             self._set_cos_sin_cache_rope(self.max_num_chunk, device, dtype)
-        return None, {"rotary_pos_emb": (self.cos_cached[end_id: end_id + 1].to(device=device, dtype=dtype),
+        return None, {"interrope": (self.cos_cached[end_id: end_id + 1].to(device=device, dtype=dtype),
                                          self.sin_cached[end_id: end_id + 1].to(device=device, dtype=dtype))}
+
+
+@pe_registry.register("rope_interrope")
+class RoPEInterRoPE(nn.Module):
+    # rope across chunks
+    def __init__(self, dim, max_num_chunk, max_seq_len, chunk_size, base=10000, device=None, **kwargs):
+        super().__init__()
+        self.rope = RoPE(dim, max_seq_len=max_seq_len, base=base, device=device, **kwargs)
+        self.interrope = InterRoPE(dim, max_num_chunk, chunk_size, base, device=device, **kwargs)
+
+    def forward(self, seq_start, seq_end, device, dtype):
+        _, rope_emb = self.rope(seq_start, seq_end, device, dtype)
+        _, interrope_emb = self.interrope(seq_start, seq_end, device, dtype)
+        return None, {"rope": rope_emb["rope"], "interrope": interrope_emb["interrope"]}
+
+    def step(self, seq_start, seq_end, device, dtype):
+        raise NotImplementedError
 
 
 @pe_registry.register("rope")
@@ -149,7 +166,7 @@ class RoPE(nn.Module):
             self.max_seq_len = seq_end
             self._set_cos_sin_cache(self.max_seq_len, device, dtype)
         return None, \
-            {"rotary_pos_emb": (self.cos_cached[seq_start: seq_end].to(device=device, dtype=dtype),
+            {"rope": (self.cos_cached[seq_start: seq_end].to(device=device, dtype=dtype),
                                 self.sin_cached[seq_start: seq_end].to(device=device, dtype=dtype))}
 
     def step(self, seq_start, seq_end, device, dtype):

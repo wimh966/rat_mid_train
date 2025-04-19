@@ -39,7 +39,7 @@ class Attention(Base):
         super().init_weights(init_config)
 
     def apply_rope(self, q, k, **kwargs): # (b a l p)
-        rotary_pos_emb = kwargs.get("rotary_pos_emb", None)
+        rotary_pos_emb = kwargs.get("rope", None)
         if rotary_pos_emb is None:
             return q, k
         cos, sin = rotary_pos_emb
