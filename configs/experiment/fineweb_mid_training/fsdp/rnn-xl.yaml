@@ -42,9 +42,6 @@ model:
     init:
       _name_: fixed
       initializer_range: 0.02
-  embedding:
-    pe:
-      base: 5000000
 
 task:
   metric:
