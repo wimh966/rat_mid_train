@@ -1,4 +1,4 @@
-_name_: interleave
+_name_: attention_half
 d_model: ${model.backbone.d_model}
 d_head: 64
 num_head: ${eval:${.d_model} // ${.d_head}}

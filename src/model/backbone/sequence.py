@@ -7,6 +7,7 @@ from ...utils.registry import norm_registry, backbone_registry, layer_registry
 from ...utils import config as util_config
 from .basic_layer.attention import Attention
 from .hybrid.pscan_rnn_full_interrope import HybridPscanRNNFullInterRoPE
+from .hybrid.pscan_rnn_full_interrope_slow import HybridPscanRNNFullInterRoPESlow
 from ..base import Base
 
 
@@ -20,23 +21,45 @@ class SequenceBlock(nn.Module):
         **kwargs,
     ):
         super().__init__()
-        if seq_cell._name_ == "interleave":
+        if "interleave" in seq_cell._name_ or "half" in seq_cell._name_: # mixing attention with "hybrid" or mixing different chunks
+            self.get_mix_seq_layer(seq_cell, **kwargs)
+        else:
+            self.seq_layer = util_config.instantiate(layer_registry, seq_cell, **kwargs)
+        self.hidden_layer = util_config.instantiate(layer_registry, hidden_cell, **kwargs)
+
+    def get_mix_seq_layer(self, seq_cell, **kwargs):
+        if seq_cell._name_ == "attention_interleave":
             layer_id = kwargs.get("layer_id", 0)
             if layer_id % 2 == 0:
                 self.seq_layer = Attention(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.init, seq_cell.ln, layer_id=layer_id)
             else:
                 self.seq_layer = HybridPscanRNNFullInterRoPE(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.chunk_size,
                                                              seq_cell.ngroups, seq_cell.init, layer_id=layer_id)
-        elif seq_cell._name_ == "half":
+        elif seq_cell._name_ == "attention_half":
             layer_id = kwargs.get("layer_id", 0)
             if layer_id < kwargs.get("num_layers", 0) // 2:
                 self.seq_layer = Attention(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.init, seq_cell.ln, layer_id=layer_id)
             else:
                 self.seq_layer = HybridPscanRNNFullInterRoPE(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.chunk_size,
                                                              seq_cell.ngroups, seq_cell.init, layer_id=layer_id)
-        else: 
-            self.seq_layer = util_config.instantiate(layer_registry, seq_cell, **kwargs)
-        self.hidden_layer = util_config.instantiate(layer_registry, hidden_cell, **kwargs)
+        elif seq_cell._name_ == "hybrid_interleave":
+            layer_id = kwargs.get("layer_id", 0)
+            if layer_id % 2 == 0:
+                self.seq_layer = HybridPscanRNNFullInterRoPESlow(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.chunk_size,
+                                                             seq_cell.ngroups, seq_cell.init, layer_id=layer_id)
+            else:
+                self.seq_layer = HybridPscanRNNFullInterRoPESlow(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.chunk_size1,
+                                                             seq_cell.ngroups, seq_cell.init, layer_id=layer_id)
+        elif seq_cell._name_ == "hybrid_half":
+            layer_id = kwargs.get("layer_id", 0)
+            if layer_id < kwargs.get("num_layers", 0) // 2:
+                self.seq_layer = HybridPscanRNNFullInterRoPESlow(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.chunk_size,
+                                                             seq_cell.ngroups, seq_cell.init, layer_id=layer_id)
+            else:
+                self.seq_layer = HybridPscanRNNFullInterRoPESlow(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.chunk_size1,
+                                                             seq_cell.ngroups, seq_cell.init, layer_id=layer_id)
+        else:
+            raise NotImplementedError
 
     def forward(self, hidden_states, cache=None, **kwargs):
         hidden_states = self.seq_layer(hidden_states, cache, **kwargs)
@@ -105,7 +128,10 @@ class SequenceBackbone(Base):
 
     @staticmethod
     def get_ckpt_name(model_config):
-        seq_cell_name = model_config.seq_cell._name_ if model_config.seq_cell._name_ not in ["interleave", "half"] else "hybrid_pscan_rnn_full_interrope"
+        if "interleave" in model_config.seq_cell._name_ or "half" in model_config.seq_cell._name_:
+            seq_cell_name = "hybrid_pscan_rnn_full_interrope"
+        else:
+            seq_cell_name = model_config.seq_cell._name_
         return (
             model_config._name_
             + "d"

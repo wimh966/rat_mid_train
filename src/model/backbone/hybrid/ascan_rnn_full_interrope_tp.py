@@ -52,7 +52,7 @@ class HybridAscanRNNFullInterRoPETP(Base):
             self.fgate_proj.bias.data = torch.log(self.fgate_proj.bias.data)
 
     def apply_rope(self, q, k, **kwargs):
-        rotary_pos_emb = kwargs.get("interrope", None) # (b a l p)
+        rotary_pos_emb = kwargs.get(f"interrope_{self.chunk_size}", None) 
         if rotary_pos_emb is None:
             return q, k
         cos, sin = rotary_pos_emb

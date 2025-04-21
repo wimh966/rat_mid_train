@@ -41,7 +41,7 @@ class IntraAbInterRoPE(nn.Module):
         cos = self.cos_cached.unsqueeze(-2).repeat(1, self.chunk_size, 1).flatten(0, 1)
         sin = self.sin_cached.unsqueeze(-2).repeat(1, self.chunk_size, 1).flatten(0, 1)
         return pe, \
-            {"interrope": (cos[seq_start: seq_end], sin[seq_start: seq_end])}
+            {f"interrope_{self.chunk_size}": (cos[seq_start: seq_end], sin[seq_start: seq_end])}
 
     def step(self, seq_start, seq_end, device, dtype):
         end_id = (seq_end - 1) // self.chunk_size
@@ -50,7 +50,7 @@ class IntraAbInterRoPE(nn.Module):
             self._set_cos_sin_cache_rope(self.max_num_chunk, device, dtype)
 
         pe = self.ab_wpe(torch.tensor([seq_start % self.chunk_size], device=device, dtype=torch.long))
-        return pe, {"interrope": (self.cos_cached[end_id: end_id + 1].to(device=device, dtype=dtype),
+        return pe, {f"interrope_{self.chunk_size}": (self.cos_cached[end_id: end_id + 1].to(device=device, dtype=dtype),
                                        self.sin_cached[end_id: end_id + 1].to(device=device, dtype=dtype))}
 
 
@@ -77,13 +77,13 @@ class IntraRoPE(nn.Module):
     def forward(self, seq_start, seq_end, device, dtype):
         # intra rope also needs to be adjusted in the code itself
         return None, \
-            {"intrarope": (self.cos_cached[: self.chunk_size].to(device=device, dtype=dtype),
+            {f"intrarope_{self.chunk_size}": (self.cos_cached[: self.chunk_size].to(device=device, dtype=dtype),
                                 self.sin_cached[: self.chunk_size].to(device=device, dtype=dtype))}
 
     def step(self, seq_start, seq_end, device, dtype):
         st = seq_start % self.chunk_size
         return None, \
-            {"intrarope": (self.cos_cached[st: st + 1].to(device=device, dtype=dtype),
+            {f"intrarope_{self.chunk_size}": (self.cos_cached[st: st + 1].to(device=device, dtype=dtype),
                                 self.sin_cached[st: st + 1].to(device=device, dtype=dtype))}
 
 
@@ -114,14 +114,14 @@ class InterRoPE(nn.Module):
             self._set_cos_sin_cache_rope(self.max_num_chunk, device, dtype)
         cos = self.cos_cached.unsqueeze(-2).repeat(1, self.chunk_size, 1).flatten(0, 1)
         sin = self.sin_cached.unsqueeze(-2).repeat(1, self.chunk_size, 1).flatten(0, 1)
-        return None, {"interrope": (cos[seq_start: seq_end], sin[seq_start: seq_end])}
+        return None, {f"interrope_{self.chunk_size}": (cos[seq_start: seq_end], sin[seq_start: seq_end])}
 
     def step(self, seq_start, seq_end, device, dtype):
         end_id = (seq_end - 1) // self.chunk_size
         if end_id >= self.max_num_chunk:
             self.max_num_chunk = end_id + 1
             self._set_cos_sin_cache_rope(self.max_num_chunk, device, dtype)
-        return None, {"interrope": (self.cos_cached[end_id: end_id + 1].to(device=device, dtype=dtype),
+        return None, {f"interrope_{self.chunk_size}": (self.cos_cached[end_id: end_id + 1].to(device=device, dtype=dtype),
                                          self.sin_cached[end_id: end_id + 1].to(device=device, dtype=dtype))}
 
 
@@ -136,7 +136,25 @@ class RoPEInterRoPE(nn.Module):
     def forward(self, seq_start, seq_end, device, dtype):
         _, rope_emb = self.rope(seq_start, seq_end, device, dtype)
         _, interrope_emb = self.interrope(seq_start, seq_end, device, dtype)
-        return None, {"rope": rope_emb["rope"], "interrope": interrope_emb["interrope"]}
+        return None, {"rope": rope_emb["rope"], f"interrope_{self.interrope.chunk_size}": interrope_emb[f"interrope_{self.interrope.chunk_size}"]}
+
+    def step(self, seq_start, seq_end, device, dtype):
+        raise NotImplementedError
+
+
+@pe_registry.register("interrope_interrope")
+class InterRoPEInterRoPE(nn.Module): # for mixed model
+
+    def __init__(self, dim, max_num_chunk, chunk_size, max_num_chunk1, chunk_size1, base=10000, device=None, **kwargs):
+        super().__init__()
+        self.interrope = InterRoPE(dim, max_num_chunk, chunk_size, base, device=device, **kwargs)
+        self.interrope1 = InterRoPE(dim, max_num_chunk1, chunk_size1, base, device=device, **kwargs)
+
+    def forward(self, seq_start, seq_end, device, dtype):
+        _, interrope_emb = self.interrope(seq_start, seq_end, device, dtype)
+        _, interrope_emb1 = self.interrope1(seq_start, seq_end, device, dtype)
+        return None, {f"interrope_{self.interrope.chunk_size}": interrope_emb[f"interrope_{self.interrope.chunk_size}"],
+                      f"interrope_{self.interrope1.chunk_size}": interrope_emb1[f"interrope_{self.interrope1.chunk_size}"]}
 
     def step(self, seq_start, seq_end, device, dtype):
         raise NotImplementedError

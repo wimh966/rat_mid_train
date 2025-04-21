@@ -1,8 +1,8 @@
 # @package _global_
 defaults:
-  - /data: fineweb_edu/llama_swissai
+  - /data: fineweb_edu_long/llama
   - /model/backbone: sequence
-  - /model/backbone/layer@model.backbone.seq_cell: half
+  - /model/backbone/layer@model.backbone.seq_cell: attention_interleave
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
   - /model/head: lm
   - /model/embedding: lm
@@ -12,20 +12,25 @@ defaults:
   - /optim/optimizer: adamw
   - _self_
 
-data:
-  global_batch_size: 512
+data: # val: pg19 temp, and no mixing now
+  global_batch_size: 128
+  seq_len: 16384
+  train:
+    limit_tokens: ${eval:"10*10**9"}
+  val:
+    limit_tokens: -1
 
 optim:
   optimizer:
-    lr: 8.0e-4
+    lr: 8.0e-5 # 0.1x of the pre-train lr
     weight_decay: 0.1
     betas: [0.9,0.95]
   lr_scheduler:
-    warmup_iter: 0.05
+    warmup_iter: 0.05 # keep the same with the pre-training
     eta_min: 1.0e-6
 
 wandb:
-  job_type: fineweb_pretrain
+  job_type: fineweb_mid_training_fsdp
 
 model:
   backbone:
@@ -40,6 +45,9 @@ model:
     seq_cell:
       d_head: 128
       chunk_size: 16
+  embedding:
+    pe:
+      base: 5000000
 task:
   metric:
     ignore_index: -100
@@ -50,6 +58,10 @@ trainer:
   max_epoch: 1
   load_checkpoint: true
   save_checkpoint: true
-  log_interval: 100
+  save_interval: 0.2
+  log_interval: 20
   eval_when_log: false
   dtype: bfloat16
+  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/attention_hybridl16_interleave.pth
+  fsdp:
+    sharding_strategy: 1 # 1-> FULL_SHARD
