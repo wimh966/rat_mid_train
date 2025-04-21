@@ -57,7 +57,7 @@ class HybridPscanRNNFullInterRoPEHead(Base):
 
     def apply_rope(self, q, k, rotary_pos_emb):
         if rotary_pos_emb is None:
-            return q, k
+            raise NotImplementedError
         cos, sin = rotary_pos_emb
         cos, sin = cos[None, None, :, :], sin[None, None, :, :]
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin)
@@ -82,7 +82,7 @@ class HybridPscanRNNFullInterRoPEHead(Base):
         x_half, g_half, k_half = map(lambda m: m.reshape(bs, num_chunk, chunk_size, -1).transpose(1, 2), (x_half, g_half, k_half))
         g_half = g_half.repeat(1, 1, 1, 2)
         # intra_xk_half = ascan(g_half, ((1.0 - g_half) * torch.cat([x_half, k_half], dim=-1)))
-        intra_xk_half = pscan(g_half, ((1.0 - g_half) * torch.cat([x_half, k_half], dim=-1))).transpose(1, 2)
+        intra_xk_half = pscan(g_half, ((1.0 - g_half) * torch.cat([x_half, k_half], dim=-1))).to(torch.bfloat16).transpose(1, 2)
         intra_x_half = intra_xk_half[..., :dim].reshape(bs, seq_len, num_head, d_head).transpose(1, 2)
         intra_k_half = intra_xk_half[..., dim:].reshape(bs, seq_len, num_head, d_head).transpose(1, 2)
         q_half, intra_k_half = self.apply_rope(q_half, intra_k_half, kwargs.get(f"interrope_{chunk_size}", None))

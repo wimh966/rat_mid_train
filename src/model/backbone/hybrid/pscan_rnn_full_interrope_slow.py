@@ -6,7 +6,7 @@ from torch.nn.attention import flex_attention as fla
 from ....utils.registry import layer_registry, norm_registry
 from ...base import Base
 from ..util import apply_rotary_pos_emb
-from ...op import pscan, merge_last_token_naive
+from ...op import pscan, merge_last_token_naive, ascan
 from ..cache import HybridRNNCache
 # v, out_proj, ogate, fgate (k, q shared)  Full for RNN ngroups=2 1024 * 64 * 4
 
@@ -52,7 +52,7 @@ class HybridPscanRNNFullInterRoPESlow(Base):
     def apply_rope(self, q, k, **kwargs):
         rotary_pos_emb = kwargs.get(f"interrope_{self.chunk_size}", None) # (b a l p)
         if rotary_pos_emb is None:
-            return q, k
+            raise NotImplementedError
         cos, sin = rotary_pos_emb
         cos, sin = cos[None, None, :, :], sin[None, None, :, :]
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin)
@@ -82,7 +82,7 @@ class HybridPscanRNNFullInterRoPESlow(Base):
         q = q.repeat(1, 1, self.num_head // self.ngroups).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model).transpose(1, 2), (x, g, k))
         g = g.repeat(1, 1, 1, 2) # (b c l d)
-        intra_xk = pscan(g, ((1.0 - g) * torch.cat([x, k], dim=-1))).transpose(1, 2)
+        intra_xk = pscan(g, ((1.0 - g) * torch.cat([x, k], dim=-1))).transpose(1, 2).to(torch.bfloat16)
         intra_x = intra_xk[..., :self.d_model].reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         intra_k = intra_xk[..., self.d_model:].reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         q, intra_k = self.apply_rope(q, intra_k, **kwargs)

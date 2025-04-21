@@ -1,4 +1,3 @@
 from .pscan_rnn_full_interrope import HybridPscanRNNFullInterRoPE
-from .ascan_rnn_full_interrope_tp import HybridAscanRNNFullInterRoPETP
 from .pscan_rnn_full_interrope_head import HybridPscanRNNFullInterRoPEHead
 from .pscan_rnn_full_interrope_slow import HybridPscanRNNFullInterRoPESlow

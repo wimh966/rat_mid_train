@@ -52,7 +52,7 @@ class HybridPscanRNNFullInterRoPE(Base):
     def apply_rope(self, q, k, **kwargs):
         rotary_pos_emb = kwargs.get(f"interrope_{self.chunk_size}", None) # (b a l p)
         if rotary_pos_emb is None:
-            return q, k
+            raise NotImplementedError
         cos, sin = rotary_pos_emb
         cos, sin = cos[None, None, :, :], sin[None, None, :, :]
         q_rope, k_rope = apply_rotary_pos_emb(q, k, cos, sin)
@@ -82,7 +82,7 @@ class HybridPscanRNNFullInterRoPE(Base):
         q = q.repeat(1, 1, self.num_head // self.ngroups).reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model), (x, g, k))
         g = g.repeat(1, 1, 1, 2) # (b c l d)
-        intra_xk = ascan(g, ((1.0 - g) * torch.cat([x, k], dim=-1)))
+        intra_xk = ascan(g, ((1.0 - g) * torch.cat([x, k], dim=-1))).to(torch.bfloat16)
         intra_x = intra_xk[..., :self.d_model].reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         intra_k = intra_xk[..., self.d_model:].reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         q, intra_k = self.apply_rope(q, intra_k, **kwargs)
@@ -97,7 +97,6 @@ class HybridPscanRNNFullInterRoPE(Base):
         block_mask = fla.create_block_mask(self.block_causal_mask, 1, 1, q.shape[2], num_chunk, device="cuda")
         inter_out, inter_lse = fla.flex_attention(q, chunk_intra_k, chunk_intra_x, scale=self.softmax_scale, block_mask=block_mask, return_lse=True)
         intra_lse = (torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale).to(torch.float32)
-
         out = merge_last_token_naive(inter_out, intra_x, inter_lse, intra_lse).transpose(1, 2).reshape(bs, seq_len, self.d_model)
         final_out = self.prepare_output(out, z) + shortcut
         return final_out
