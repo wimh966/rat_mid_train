@@ -11,7 +11,6 @@ from .hybrid.pscan_rnn_full_interrope_slow import HybridPscanRNNFullInterRoPESlo
 from ..base import Base
 
 
-# we save states as (num_layers, (state_1, state_2, state_3, ... num_of_states), B, T, D)
 class SequenceBlock(nn.Module):
 
     def __init__(

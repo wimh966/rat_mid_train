@@ -27,7 +27,7 @@ class AScan(torch.autograd.Function): # (b c l p)
         g = F.pad(g, (0, 0, -1, 1))
         _, x_grad = associative_scan(AScan.scan_op, (g, grad), dim=2, reverse=True)
         g_grad = torch.zeros_like(x_scan)
-        g_grad[:, :, 1:].add_(x_scan[:, :, :-1] * x_grad[:, :, 1:])      
+        g_grad[:, :, 1:].add_(x_scan[:, :, :-1] * x_grad[:, :, 1:])
         return g_grad, x_grad
 
 ascan = AScan.apply

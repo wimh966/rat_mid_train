@@ -34,7 +34,7 @@ class LMOrderedDataloader:  # ensure that we only iterate it just once. Otherwis
         self.seq_len = seq_len
         self.drop_last = drop_last
         # split samples here
-        assert self.drop_last is True, "drop_last=True has not been implemented"
+        assert self.drop_last is True, "drop_last=False has not been implemented"
         self.gpu_id = kwargs["dp_rank"] if "dp_rank" in kwargs else int(os.getenv("RANK", -1))
         ngpus = kwargs["dp_degree"] if "dp_degree" in kwargs else dist.get_world_size()
         assert self.global_batch_size % (ngpus * self.batch_size) == 0, "global batch size is for all gpus"
