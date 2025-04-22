@@ -13,7 +13,7 @@ for registry in registries:
     registry._is_register = False
 
 from src.model.backbone.basic_layer.attention import Attention as attention_module
-from src.model.embedding.rope import RoPE
+from src.model.embedding.pe import RoPE
 from src.model.backbone.cache import AttentionCache
 from config import *
 

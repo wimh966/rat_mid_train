@@ -15,7 +15,7 @@ for registry in registries:
     registry._is_register = False
 
 from src.model.backbone.hybrid import HybridPscanRNNFullInterRoPE
-from src.model.embedding.rope import InterRoPE
+from src.model.embedding.pe import InterRoPE
 from src.model.backbone.cache import HybridRNNCache
 from config import *
 

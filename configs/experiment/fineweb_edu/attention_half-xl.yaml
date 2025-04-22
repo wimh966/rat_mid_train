@@ -41,8 +41,7 @@ model:
       d_head: 128
       chunk_size: 16
 task:
-  metric:
-    ignore_index: -100
+  ignore_index: -100
 
 trainer:
   global_batch_size: ${data.global_batch_size}

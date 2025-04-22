@@ -50,8 +50,7 @@ model:
       base: 5000000
 
 task:
-  metric:
-    ignore_index: -100
+  ignore_index: -100
 
 trainer:
   global_batch_size: ${data.global_batch_size}

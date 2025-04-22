@@ -69,7 +69,7 @@ class RNNPscan(Base):
         else:
             new_x = g * rnncache + (1.0 - g) * x
         rnncache.copy_(new_x)
-        final_out = self.prepare_output(new_x, z) + shortcut
+        final_out = self.prepare_output(new_x.to(torch.bfloat16), z) + shortcut
         return final_out
 
     def nflops(self, bs, seq_len):

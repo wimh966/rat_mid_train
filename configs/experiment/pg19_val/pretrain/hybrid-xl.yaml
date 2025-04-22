@@ -15,6 +15,7 @@ defaults:
 data: # val: pg19 temp, and no mixing now
   global_batch_size: 128
   seq_len: 16384
+  batch_size: 4
   train:
     limit_tokens: 0
   val:
@@ -49,8 +50,7 @@ model:
       chunk_size: 16
 
 task:
-  metric:
-    ignore_index: -100
+  ignore_index: -100
 
 trainer:
   global_batch_size: ${data.global_batch_size}

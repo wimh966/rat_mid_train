@@ -118,7 +118,7 @@ class HybridPscanRNNFullInterRoPE(Base):
             new_x = g * lastvcache + (1.0 - g) * x
         lastkcache.copy_(new_k)
         lastvcache.copy_(new_x)
-        q, new_k, new_x = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (q, new_k, new_x))
+        q, new_k, new_x = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2).to(torch.bfloat16), (q, new_k, new_x))
         q, new_k = self.apply_rope(q, new_k, **kwargs)
         kcache[:, :, cache.chunk_start: cache.chunk_start + 1].copy_(new_k)
         vcache[:, :, cache.chunk_start: cache.chunk_start + 1].copy_(new_x)
