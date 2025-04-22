@@ -29,6 +29,7 @@ class Attention:
     def build(self, return_cache=False):
         rnn = attention_module(**self.config, layer_id=0).cuda()
         rope = RoPE(dim=self.config.d_head, max_seq_len=self.seq_len, base=10000, device="cuda")
+        torch._dynamo.reset()
         if return_cache:
             cache = AttentionCache(self.bs, self.seq_len, self.config.num_head, self.config.d_head, 1, dtype=self.dtype, device="cuda")
             return torch.compile(rnn), rope, cache

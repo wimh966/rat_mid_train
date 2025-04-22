@@ -32,6 +32,7 @@ class Hybrid:
 
     def build(self, return_cache=False):
         hybrid = HybridPscanRNNFullInterRoPE(**self.config, ngroups=2, chunk_size=self.chunk_size, layer_id=0).cuda()
+        torch._dynamo.reset()
         hybrid = torch.compile(hybrid)
         rope = InterRoPE(dim=self.config.d_head, chunk_size=self.chunk_size, max_num_chunk=self.max_num_chunk, base=10000, device="cuda")
         if return_cache:

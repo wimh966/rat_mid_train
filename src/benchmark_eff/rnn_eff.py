@@ -29,6 +29,7 @@ class RNN:
 
     def build(self, return_cache=False):
         rnn = RNNPscan(**self.config, seq_len=self.seq_len, layer_id=0).cuda()
+        torch._dynamo.reset()
         if return_cache:
             cache = RNNCache(self.bs, self.config.d_model, 1, dtype=self.dtype, device="cuda")
             return torch.compile(rnn), cache
