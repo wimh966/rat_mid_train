@@ -1,6 +1,6 @@
 # @package _global_
 defaults:
-  - /data: fineweb_edu/llama_swissai
+  - /data: fineweb_edu/llama
   - /model/backbone: sequence
   - /model/backbone/layer@model.backbone.seq_cell: attention
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
