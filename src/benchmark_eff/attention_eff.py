@@ -79,14 +79,14 @@ class Attention:
 if __name__ == "__main__":
     config = Config2()
     seq_list = [4096, 8192, 16384, 32768, 65536, 131072, 262144]
-    # bs_list = [64, 32, 16, 8, 4, 2, 1]
-    # for i in range(7):
-    #     print("seq: {}, bs: {}".format(seq_list[i], bs_list[i]))
-    #     model = Attention(bs_list[i], seq_list[i], config)
-    #     train_ms = model.bench_train()
-    #     context_ms = model.bench_context()
-    #     gen_ms = model.bench_gen()
-    #     print("train: {:.2f}, context: {:.2f}, gen: {:.4f}".format(train_ms, context_ms, gen_ms))
+    bs_list = [64, 32, 16, 8, 4, 2, 1]
+    for i in range(7):
+        print("seq: {}, bs: {}".format(seq_list[i], bs_list[i]))
+        model = Attention(bs_list[i], seq_list[i], config)
+        train_ms = model.bench_train()
+        context_ms = model.bench_context()
+        gen_ms = model.bench_gen()
+        print("train: {:.2f}, context: {:.2f}, gen: {:.4f}".format(train_ms, context_ms, gen_ms))
 
     bs_gen_list = [64, 128, 256, 512, 1024, 4096]
     for seq in seq_list:
