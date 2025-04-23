@@ -14,13 +14,13 @@ import src.data
 for registry in registries:
     registry._is_register = False
 
-from src.model.backbone.hybrid import HybridPscanRNNFullInterRoPE
+from src.model.backbone.rat import RAT as rat_module
 from src.model.embedding.pe import InterRoPE
-from src.model.backbone.cache import HybridRNNCache
+from src.model.backbone.cache import RATCache
 from config import *
 
 
-class Hybrid:
+class RAT:
 
     def __init__(self, bs, seq_len, chunk_size, config: BaseConfig, dtype=torch.bfloat16):
         self.bs = bs
@@ -31,15 +31,15 @@ class Hybrid:
         self.dtype = dtype
 
     def build(self, return_cache=False):
-        hybrid = HybridPscanRNNFullInterRoPE(**self.config, ngroups=2, chunk_size=self.chunk_size, layer_id=0).cuda()
+        rat = rat_module(**self.config, ngroups=2, chunk_size=self.chunk_size, layer_id=0).cuda()
         torch._dynamo.reset()
-        hybrid = torch.compile(hybrid)
+        rat = torch.compile(rat)
         rope = InterRoPE(dim=self.config.d_head, chunk_size=self.chunk_size, max_num_chunk=self.max_num_chunk, base=10000, device="cuda")
         if return_cache:
-            cache = HybridRNNCache(self.bs, self.max_num_chunk, self.config.num_head, self.config.d_head, self.config.d_model,
+            cache = RATCache(self.bs, self.max_num_chunk, self.config.num_head, self.config.d_head, self.config.d_model,
                                     1, dtype=self.dtype, device="cuda")
-            return hybrid, rope, cache
-        return hybrid, rope
+            return rat, rope, cache
+        return rat, rope
 
     def bench_train(self, seed=1005):
         torch.cuda.manual_seed(seed)
@@ -89,7 +89,7 @@ if __name__ == "__main__":
     bs_list = [64, 32, 16, 8, 4, 2, 1]
     # for i in range(7, 8):
     #     print("seq: {}, bs: {}".format(seq_list[i], bs_list[i]))
-    #     model = Hybrid(bs_list[i], seq_list[i], 16, config)
+    #     model = RAT(bs_list[i], seq_list[i], 16, config)
     #     # train_ms = model.bench_train()
     #     train_ms = 0
     #     context_ms = model.bench_context()
@@ -99,7 +99,7 @@ if __name__ == "__main__":
     for seq in seq_list:
         result = []
         for bs in bs_gen_list:
-            model = Hybrid(bs, seq, 16, config)
+            model = RAT(bs, seq, 16, config)
             try:
                 gen_ms = model.bench_gen()
                 result.append(str(round(gen_ms, 2)))

@@ -7,12 +7,12 @@ from ....utils.registry import layer_registry, norm_registry
 from ...base import Base
 from ..util import apply_rotary_pos_emb
 from ...op import pscan, merge_last_token_naive, ascan
-from ..cache import HybridRNNCache
+from ..cache import RATCache
 # v, out_proj, ogate, fgate (k, q shared)  Full for RNN ngroups=2 1024 * 64 * 4
 
 
-@layer_registry.register("hybrid_pscan_rnn_full_interrope")
-class HybridPscanRNNFullInterRoPE(Base):
+@layer_registry.register("rat")
+class RAT(Base):
 
     def __init__(
         self,
@@ -70,7 +70,7 @@ class HybridPscanRNNFullInterRoPE(Base):
     def block_causal_mask(self, b, h, q_idx, kv_idx):
         return q_idx // self.chunk_size > kv_idx
 
-    def forward(self, hidden_states, cache: HybridRNNCache=None, **kwargs):
+    def forward(self, hidden_states, cache: RATCache=None, **kwargs):
         bs, seq_len, _ = hidden_states.shape
         assert seq_len % self.chunk_size == 0
         num_chunk = seq_len // self.chunk_size
@@ -101,7 +101,7 @@ class HybridPscanRNNFullInterRoPE(Base):
         final_out = self.prepare_output(out, z) + shortcut
         return final_out
 
-    def step(self, hidden_states, cache: HybridRNNCache=None, **kwargs): # (b, 1, d)
+    def step(self, hidden_states, cache: RATCache=None, **kwargs): # (b, 1, d)
         shortcut = hidden_states
         bs, seq_len, _ = hidden_states.shape
         kcache, vcache = cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs], cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs]
@@ -141,5 +141,5 @@ class HybridPscanRNNFullInterRoPE(Base):
         return (
             model_config._name_
             + "l"
-            + f"{model_config.chunk_size}" + "flexnew"
+            + f"{model_config.chunk_size}"
         )

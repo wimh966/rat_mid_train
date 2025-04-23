@@ -1,41 +1,43 @@
 # @package _global_
 defaults:
-  - /data: fineweb_edu_long/llama
+  - /data: pg19/llama
   - /model/backbone: sequence
-  - /model/backbone/layer@model.backbone.seq_cell: attention_half
+  - /model/backbone/layer@model.backbone.seq_cell: rat
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
   - /model/head: lm
   - /model/embedding: lm
-  - /model/embedding@model.embedding.pe: rope_interrope
+  - /model/embedding@model.embedding.pe: interrope
   - /task: lm
   - /optim/lr_scheduler: cosine
   - /optim/optimizer: adamw
   - _self_
 
-data: # val: pg19 temp, and no mixing now
-  global_batch_size: 128
-  seq_len: 16384
+
+data:
+  seq_len: 32768
+  global_batch_size: 32
+  batch_size: 1
   train:
-    limit_tokens: ${eval:"10*10**9"}
-  val:
-    limit_tokens: -1
+    _name_: lm_random
+    limit_tokens: ${eval:"15.0*10**9"}
+    seed: ${trainer.seed}
 
 optim:
   optimizer:
-    lr: 8.0e-5 # 0.1x of the pre-train lr
+    lr: 6.0e-4
     weight_decay: 0.1
-    betas: [0.9,0.95]
+    betas: [0.9,0.98]
   lr_scheduler:
-    warmup_iter: 0.05 # keep the same with the pre-training
+    warmup_iter: 0.1
     eta_min: 1.0e-6
 
 wandb:
-  job_type: fineweb_mid_training_fsdp
+  job_type: pg19_fsdp
 
 model:
   backbone:
-    num_layers: 24
-    d_model: 2048
+    num_layers: 12
+    d_model: 1024
     dropout: 0.0
     bias: false
     ln: rmsnorm
@@ -43,11 +45,8 @@ model:
       _name_: fixed
       initializer_range: 0.02
     seq_cell:
-      d_head: 128
-      chunk_size: 16
-  embedding:
-    pe:
-      base: 5000000
+      d_head: 64
+      chunk_size: 128
 task:
   ignore_index: -100
 
@@ -57,10 +56,8 @@ trainer:
   max_epoch: 1
   load_checkpoint: true
   save_checkpoint: true
-  save_interval: 0.2
-  log_interval: 20
+  log_interval: 50
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/attention_hybridl16_half.pth
   fsdp:
     sharding_strategy: 1 # 1-> FULL_SHARD

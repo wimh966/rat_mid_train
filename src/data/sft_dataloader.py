@@ -8,7 +8,7 @@ bytes2datatype = {1: np.int8, 2: np.int16, 4: np.int32}
 
 
 """
-sft trainer should be random (multiple repetitions, and fixed length, and separate inputs and labels)
+sft trainer should be fixed length, and separate inputs and labels)
 and also no updates on labels now.
 """
 @data_registry.register("sft_random")

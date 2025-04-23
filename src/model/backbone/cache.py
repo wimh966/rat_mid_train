@@ -44,7 +44,7 @@ class RNNCache:
             self.cache[i] = torch.zeros(self.max_bs, 1, self.d_model, dtype=dtype, device=device)
 
 
-class HybridRNNCache:
+class RATCache:
 
     def __init__(self,
                  max_bs,

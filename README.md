@@ -4,7 +4,7 @@ benchmark_acc: entry to benchmark accuracy
 benchmark_eff: entry to benchmark efficiency
 model:
     backbone: sequence model backbone, and layers
-        layers: attention, ffn, hybrid_pscan_rnn_full_interrope (ours), rnn_pscan (simple linear rnn)
+        layers: attention, ffn, rat (ours), rnn (simple linear rnn)
     embedding: lm embedding and positional embedding
     head: lm head
 task:
@@ -16,5 +16,5 @@ trainer:
 ## Experiments
 ```
 # pg19 training
-torchrun --nnodes=1 --nproc_per_node=1 lm.py experiment=pg19/hybrid-s
+torchrun --nnodes=1 --nproc_per_node=1 lm.py experiment=pg19/rat-s
 ```

@@ -7,12 +7,12 @@ from ....utils.registry import layer_registry, norm_registry
 from ...base import Base
 from ..util import apply_rotary_pos_emb
 from ...op import pscan, merge_last_token_naive, ascan
-from ..cache import HybridRNNCache
+from ..cache import RATCache
 # v, out_proj, ogate, fgate (k, q shared)  Full for RNN ngroups=2 1024 * 64 * 4
 
 
-@layer_registry.register("hybrid_pscan_rnn_full_interrope_slow")
-class HybridPscanRNNFullInterRoPESlow(Base):
+@layer_registry.register("rat_slow")
+class RATSlow(Base):
 
     def __init__(
         self,
@@ -70,7 +70,7 @@ class HybridPscanRNNFullInterRoPESlow(Base):
     def block_causal_mask(self, b, h, q_idx, kv_idx):
         return q_idx // self.chunk_size > kv_idx
 
-    def forward(self, hidden_states, cache: HybridRNNCache=None, **kwargs):
+    def forward(self, hidden_states, cache: RATCache=None, **kwargs):
         bs, seq_len, _ = hidden_states.shape
         assert seq_len % self.chunk_size == 0
         num_chunk = seq_len // self.chunk_size
@@ -101,7 +101,7 @@ class HybridPscanRNNFullInterRoPESlow(Base):
         final_out = self.prepare_output(out, z) + shortcut
         return final_out
 
-    def step(self, hidden_states, cache: HybridRNNCache=None, **kwargs): # (b, 1, d)
+    def step(self, hidden_states, cache: RATCache=None, **kwargs): # (b, 1, d)
         shortcut = hidden_states
         bs, seq_len, _ = hidden_states.shape
         kcache, vcache = cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs], cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs]
@@ -111,11 +111,11 @@ class HybridPscanRNNFullInterRoPESlow(Base):
         k = k.repeat(1, 1, self.num_head // self.ngroups)
         q = q.repeat(1, 1, self.num_head // self.ngroups)
         if cache.seq_start % self.chunk_size == 0:
-            new_k = (1.0 - g) * k
-            new_x = (1.0 - g) * x
+            new_k = ((1.0 - g) * k).to(torch.bfloat16)
+            new_x = ((1.0 - g) * x).to(torch.bfloat16)
         else:
-            new_k = g * lastkcache + (1.0 - g) * k
-            new_x = g * lastvcache + (1.0 - g) * x
+            new_k = (g * lastkcache + (1.0 - g) * k).to(torch.bfloat16)
+            new_x = (g * lastvcache + (1.0 - g) * x).to(torch.bfloat16)
         lastkcache.copy_(new_k)
         lastvcache.copy_(new_x)
         q, new_k, new_x = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (q, new_k, new_x))
@@ -141,5 +141,5 @@ class HybridPscanRNNFullInterRoPESlow(Base):
         return (
             model_config._name_
             + "l"
-            + f"{model_config.chunk_size}" + "flexnew"
+            + f"{model_config.chunk_size}"
         )

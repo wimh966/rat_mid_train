@@ -1,6 +1,7 @@
 import os
 import sys
 import torch
+from transformers import LlamaTokenizer
 from triton.testing import do_bench
 project_root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.insert(0, project_root)

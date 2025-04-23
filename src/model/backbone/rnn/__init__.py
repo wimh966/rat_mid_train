@@ -1,1 +1,1 @@
-from .pscan import RNNPscan
+from .rnn import RNN

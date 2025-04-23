@@ -14,7 +14,7 @@ import src.data
 for registry in registries:
     registry._is_register = False
 
-from src.model.backbone.rnn import RNNPscan
+from src.model.backbone.rnn import RNN
 from src.model.backbone.cache import RNNCache
 from config import *
 

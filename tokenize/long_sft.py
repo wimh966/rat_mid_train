@@ -11,7 +11,7 @@ cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/long_sft/"
 # we do not need to use any prompt here
 
 
-def tokenize(dataset, tokenizer, num_proc, max_length, ignore_input=False):
+def tokenize(dataset, tokenizer, num_proc, max_length):
     if tokenizer == "llama":
         enc = LlamaTokenizer.from_pretrained("huggyllama/llama-7b")
         def tokenize_process(example):
@@ -24,8 +24,6 @@ def tokenize(dataset, tokenizer, num_proc, max_length, ignore_input=False):
             else:
                 input_ids = ids[: max_length - 1] + [2]
                 labels = ids[1: max_length] + [-100]
-            if ignore_input:
-                labels[:min(source_ids_len - 1, max_length)] = -100
             out = {'input_ids': input_ids, 'labels': labels}
             return out
     else:
@@ -63,7 +61,6 @@ def parse_args():
     parser.add_argument("--tokenizer", type=str, required=True)
     parser.add_argument("--num_proc", type=int, required=True, default=None)
     parser.add_argument("--max_length", type=int, required=True, default=32768)
-    parser.add_argument("--ignore_input", type=int, default=False)
 
     return parser.parse_args()
 
@@ -71,14 +68,11 @@ def parse_args():
 def main(args):
     dset = load_dataset("nvidia/ChatQA2-Long-SFT-data", "long_sft", cache_dir=cache_dir)
     new_dset = tokenize(dset, args.tokenizer, args.num_proc, args.max_length)
-    if args.ignore_input:
-        save_to_npmemmap("input_ids", new_dset["test"], f"llama-test-ignore-{args.max_length}-inputs", args.max_length)
-        save_to_npmemmap("labels", new_dset["test"], f"llama-test-ignore-{args.max_length}-labels", args.max_length)
-    else:
-        save_to_npmemmap("input_ids", new_dset["train"], f"llama-train-{args.max_length}-inputs", args.max_length)
-        save_to_npmemmap("labels", new_dset["train"], f"llama-train-{args.max_length}-labels", args.max_length)
-        save_to_npmemmap("input_ids", new_dset["test"], f"llama-test-{args.max_length}-inputs", args.max_length)
-        save_to_npmemmap("labels", new_dset["test"], f"llama-test-{args.max_length}-labels", args.max_length)
+
+    save_to_npmemmap("input_ids", new_dset["train"], f"llama-train-{args.max_length}-inputs", args.max_length)
+    save_to_npmemmap("labels", new_dset["train"], f"llama-train-{args.max_length}-labels", args.max_length)
+    save_to_npmemmap("input_ids", new_dset["test"], f"llama-test-{args.max_length}-inputs", args.max_length)
+    save_to_npmemmap("labels", new_dset["test"], f"llama-test-{args.max_length}-labels", args.max_length)
 
 
 if __name__ == "__main__":

@@ -2,7 +2,7 @@
 defaults:
   - /data: pg19/llama
   - /model/backbone: sequence
-  - /model/backbone/layer@model.backbone.seq_cell: rnn_pscan
+  - /model/backbone/layer@model.backbone.seq_cell: rnn
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
   - /model/head: lm
   - /model/embedding: lm

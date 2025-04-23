@@ -80,6 +80,10 @@ class FSDPTrainer:
             )
             if self.config.trainer.torch_compile:
                 self.task_wrapper = torch.compile(self.task_wrapper)
+                # for layer_id, transformer_block in self.task_wrapper.module.backbone.layers.named_children():
+                #     torch._dynamo.reset()
+                #     transformer_block = torch.compile(transformer_block)
+                #     self.task_wrapper.module.backbone.layers.register_module(layer_id, transformer_block)
             print("FSDP module is {}".format(self.task_wrapper))
         self.build_optimizers()
         self.load_checkpoint()

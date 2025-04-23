@@ -9,8 +9,8 @@ from ...op import pscan, ascan
 from ..cache import RNNCache
 
 
-@layer_registry.register("rnn_pscan")
-class RNNPscan(Base):
+@layer_registry.register("rnn")
+class RNN(Base):
 
     def __init__(
         self,
@@ -65,11 +65,11 @@ class RNNPscan(Base):
         z, x, g = self.prepare_input(hidden_states)
         rnncache = cache.cache[self.layer_id][cache.bs_start: cache.bs_start + bs]
         if cache.seq_start == 0:
-            new_x = (1.0 - g) * x
+            new_x = ((1.0 - g) * x).to(torch.bfloat16)
         else:
-            new_x = g * rnncache + (1.0 - g) * x
+            new_x = (g * rnncache + (1.0 - g) * x).to(torch.bfloat16)
         rnncache.copy_(new_x)
-        final_out = self.prepare_output(new_x.to(torch.bfloat16), z) + shortcut
+        final_out = self.prepare_output(new_x, z) + shortcut
         return final_out
 
     def nflops(self, bs, seq_len):

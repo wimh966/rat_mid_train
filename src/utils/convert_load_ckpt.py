@@ -1,11 +1,6 @@
 import torch
 from easydict import EasyDict
 from ..task.task import LMTask
-from ..model.embedding.embedding import LMEmbedding
-from ..model.head.head import LMHead
-from ..model.backbone.rnn import RNNPscan
-from ..model.backbone.basic_layer import FFN, Attention
-from transformers import AutoModelForCausalLM
 
 
 def convert_from_sequence_models(task: LMTask, pretrained_path):

@@ -28,7 +28,7 @@ class LMFSDPTrainer(fsdp_trainer.FSDPTrainer):
 
     def forward(self, input_ids, labels):
         with torch.amp.autocast("cuda", enabled=True, dtype=self.train_dtype):
-            preds = self.task_wrapper(input_ids=input_ids, seq_start=0, cache=None)
+            preds = self.task_wrapper(input_ids=input_ids, seq_start=0, cache=None).to(torch.float32)
         loss = self.task.get_loss(preds, labels)
         return loss, preds
 

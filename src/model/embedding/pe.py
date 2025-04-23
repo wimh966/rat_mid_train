@@ -88,9 +88,13 @@ class IntraRoPE(nn.Module):
 
     def forward(self, seq_start, seq_end, device, dtype):
         # intra rope also needs to be adjusted in the code itself
+        start_id = seq_start // self.chunk_size
+        end_id = (seq_end - 1) // self.chunk_size
+        st = seq_start % self.chunk_size
+        cos = self.cos_cached[: self.chunk_size].repeat(end_id - start_id + 1)[st: st + seq_end - seq_start]
+        sin = self.sin_cached[: self.chunk_size].repeat(end_id - start_id + 1)[st: st + seq_end - seq_start]
         return None, \
-            {f"intrarope_{self.chunk_size}": (self.cos_cached[: self.chunk_size].to(device=device, dtype=dtype),
-                                self.sin_cached[: self.chunk_size].to(device=device, dtype=dtype))}
+            {f"intrarope_{self.chunk_size}": (cos.to(device=device, dtype=dtype), sin.to(device=device, dtype=dtype))}
 
     def step(self, seq_start, seq_end, device, dtype):
         st = seq_start % self.chunk_size
