@@ -111,14 +111,14 @@ class RAT(Base):
         k = k.repeat(1, 1, self.num_head // self.ngroups)
         q = q.repeat(1, 1, self.num_head // self.ngroups)
         if cache.seq_start % self.chunk_size == 0:
-            new_k = (1.0 - g) * k
-            new_x = (1.0 - g) * x
+            new_k = ((1.0 - g) * k).to(torch.bfloat16)
+            new_x = ((1.0 - g) * x).to(torch.bfloat16)
         else:
-            new_k = g * lastkcache + (1.0 - g) * k
-            new_x = g * lastvcache + (1.0 - g) * x
+            new_k = (g * lastkcache + (1.0 - g) * k).to(torch.bfloat16)
+            new_x = (g * lastvcache + (1.0 - g) * x).to(torch.bfloat16)
         lastkcache.copy_(new_k)
         lastvcache.copy_(new_x)
-        q, new_k, new_x = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2).to(torch.bfloat16), (q, new_k, new_x))
+        q, new_k, new_x = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (q, new_k, new_x))
         q, new_k = self.apply_rope(q, new_k, **kwargs)
         kcache[:, :, cache.chunk_start: cache.chunk_start + 1].copy_(new_k)
         vcache[:, :, cache.chunk_start: cache.chunk_start + 1].copy_(new_x)
