@@ -43,10 +43,6 @@
 		{
 			"name": "mad-lab",
 			"path": "../../mad-lab"
-		},
-		{
-			"name": "sq_model_claire",
-			"path": "../../sq_model_claire"
 		}
 	],
 	"settings": {
