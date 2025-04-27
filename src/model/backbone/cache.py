@@ -38,7 +38,7 @@ class LocalAttentionCache: # k after rope
 
     def __init__(self, 
                  max_bs,
-                 window_size, # window_size=1024
+                 window_size, # plus 1 to hold the current token
                  num_head,
                  d_head,
                  num_layer=1,
@@ -54,9 +54,9 @@ class LocalAttentionCache: # k after rope
         self.seq_start = 0
         self.seq_end = 0
         for i in range(num_layer):
-            kcache = torch.empty(self.max_bs, self.num_head, self.window_size, \
+            kcache = torch.empty(self.max_bs, self.num_head, self.window_size + 1, \
                                      self.d_head, dtype=dtype, device=device)
-            vcache = torch.empty(self.max_bs, self.num_head, self.window_size, \
+            vcache = torch.empty(self.max_bs, self.num_head, self.window_size + 1, \
                                      self.d_head, dtype=dtype, device=device)
             self.cache[i] = (kcache, vcache)
 

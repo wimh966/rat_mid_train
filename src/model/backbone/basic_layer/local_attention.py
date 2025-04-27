@@ -18,7 +18,7 @@ class LocalAttention(Base):
         num_head=8,
         bias=False,
         init=None,
-        window_size=1023,
+        window_size=1024,
         ln="rmsnorm",
         **kwargs,
     ):
@@ -87,9 +87,11 @@ class LocalAttention(Base):
         x, q, k = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (x, q, k))
         q, k = self.apply_rope(q, k, **kwargs)
         kcache, vcache = cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs], cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs]
+        kcache[:, :, cache.seq_end: cache.seq_end + 1].copy_(k)
+        vcache[:, :, cache.seq_end: cache.seq_end + 1].copy_(x)
         attn_out = F.scaled_dot_product_attention(q,
-                                                  torch.cat([kcache[:, :, :cache.seq_end], k], dim=2),
-                                                  torch.cat([vcache[:, :, :cache.seq_end], x], dim=2),
+                                                  kcache[:, :, :cache.seq_end + 1],
+                                                  vcache[:, :, :cache.seq_end + 1],
                                                   is_causal=False).transpose(1, 2).reshape(bs, seq_len, self.d_model)
         kcache[:, :, cache.seq_start: cache.seq_start + seq_len].copy_(k)
         vcache[:, :, cache.seq_start: cache.seq_start + seq_len].copy_(x)

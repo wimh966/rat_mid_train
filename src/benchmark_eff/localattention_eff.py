@@ -25,7 +25,7 @@ class LocalAttention:
         self.seq_len = seq_len
         self.config = config.to_dict()
         self.dtype = dtype
-        self.window_size = 1023
+        self.window_size = 1024
 
     def build(self, return_cache=False):
         local_attention = localattention_module(**self.config, window_size=self.window_size, layer_id=0).cuda()
