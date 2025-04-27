@@ -51,8 +51,7 @@ class RNN:
         inp = (torch.randn(self.bs, self.seq_len, self.config.d_model) * 0.02).cuda()
         model, cache = self.build(return_cache=True)
         model.eval()
-        cache.bs_start = 0
-        cache.seq_start = 0
+        cache.reset_cache()
         @torch.amp.autocast("cuda", enabled=True, dtype=self.dtype)
         def context():
             model(inp, cache=cache)
@@ -64,13 +63,13 @@ class RNN:
         inp = (torch.randn(self.bs, 1, self.config.d_model) * 0.02).cuda()
         model, cache = self.build(return_cache=True)
         model.eval()
-        cache.bs_start = 0
-        cache.seq_start = self.seq_len - 1
+        cache.reset_cache()
+        cache.set_seq(self.seq_len - 1)
         @torch.amp.autocast("cuda", enabled=True, dtype=self.dtype)
         def gen():
             model.step(inp, cache=cache)
         return do_bench(gen)
-    
+
 
 if __name__ == "__main__":
     config = Config2()

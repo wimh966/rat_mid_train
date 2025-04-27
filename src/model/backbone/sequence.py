@@ -19,32 +19,8 @@ class SequenceBlock(nn.Module):
         **kwargs,
     ):
         super().__init__()
-        if "interleave" in seq_cell._name_: # mixing attention with rat or mixing different chunks
-            self.get_mix_seq_layer(seq_cell, **kwargs)
-        else:
-            self.seq_layer = util_config.instantiate(layer_registry, seq_cell, **kwargs)
+        self.seq_layer = util_config.instantiate(layer_registry, seq_cell, **kwargs)
         self.hidden_layer = util_config.instantiate(layer_registry, hidden_cell, **kwargs)
-
-    def get_mix_seq_layer(self, seq_cell, **kwargs):
-        if seq_cell._name_ == "attention_interleave":
-            layer_id = kwargs.get("layer_id", 0)
-            num_layers = kwargs.get("num_layers", 0)
-            if layer_id == 0 or layer_id == num_layers // 2:
-                self.seq_layer = Attention(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.init, seq_cell.ln, layer_id=layer_id)
-            else:
-                self.seq_layer = RAT(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.chunk_size,
-                                                             seq_cell.ngroups, seq_cell.init, layer_id=layer_id)
-        elif seq_cell._name_ == "rat_interleave":
-            layer_id = kwargs.get("layer_id", 0) # interleave between 16 and 64
-            if layer_id % 2 == 0:
-                # fall back to slow pscan because of compilation error
-                self.seq_layer = RATSlow(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.chunk_size,
-                                                             seq_cell.ngroups, seq_cell.init, layer_id=layer_id)
-            else:
-                self.seq_layer = RAT(seq_cell.d_model, seq_cell.num_head, seq_cell.bias, seq_cell.chunk_size1,
-                                                             seq_cell.ngroups, seq_cell.init, layer_id=layer_id)
-        else:
-            raise NotImplementedError
 
     def forward(self, hidden_states, cache=None, **kwargs):
         hidden_states = self.seq_layer(hidden_states, cache, **kwargs)
@@ -77,7 +53,7 @@ class SequenceBackbone(Base):
         self.d_model = d_model
         self.init = init
         self.layers = nn.ModuleList(
-            [SequenceBlock(seq_cell, hidden_cell, layer_id=i, num_layers=num_layers, **kwargs) for i in range(num_layers)]
+            [SequenceBlock(seq_cell, hidden_cell, layer_id=i, **kwargs) for i in range(num_layers)]
         )
         self.ln = norm_registry[ln](d_model, eps=1.0e-6)
         self.init_weights(init)
@@ -113,10 +89,6 @@ class SequenceBackbone(Base):
 
     @staticmethod
     def get_ckpt_name(model_config):
-        if "interleave" in model_config.seq_cell._name_ or "half" in model_config.seq_cell._name_:
-            seq_cell_name = "rat"
-        else:
-            seq_cell_name = model_config.seq_cell._name_
         return (
             model_config._name_
             + "d"
@@ -124,7 +96,7 @@ class SequenceBackbone(Base):
             + "l"
             + f"{model_config.num_layers}"
             + "-"
-            + layer_registry.get(seq_cell_name).get_ckpt_name(model_config.seq_cell)
+            + layer_registry.get(model_config.seq_cell._name_).get_ckpt_name(model_config.seq_cell)
             + "-"
             + layer_registry.get(model_config.hidden_cell._name_).get_ckpt_name(model_config.hidden_cell)
         )

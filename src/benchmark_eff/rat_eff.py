@@ -36,7 +36,7 @@ class RAT:
         rat = torch.compile(rat)
         rope = InterRoPE(dim=self.config.d_head, chunk_size=self.chunk_size, max_num_chunk=self.max_num_chunk, base=10000, device="cuda")
         if return_cache:
-            cache = RATCache(self.bs, self.max_num_chunk, self.config.num_head, self.config.d_head, self.config.d_model,
+            cache = RATCache(self.bs, self.max_num_chunk, self.chunk_size, self.config.num_head, self.config.d_head, self.config.d_model,
                                     1, dtype=self.dtype, device="cuda")
             return rat, rope, cache
         return rat, rope
@@ -58,9 +58,7 @@ class RAT:
         inp = (torch.randn(self.bs, self.seq_len, self.config.d_model) * 0.02).cuda()
         model, rope, cache = self.build(return_cache=True)
         model.eval()
-        cache.seq_start = 0
-        cache.bs_start = 0
-        cache.chunk_start = 0
+        cache.reset_cache()
         _, rope_kwargs = rope(0, self.seq_len, "cuda", self.dtype)
         @torch.amp.autocast("cuda", enabled=True, dtype=self.dtype)
         def context():
@@ -73,9 +71,8 @@ class RAT:
         inp = (torch.randn(self.bs, 1, self.config.d_model) * 0.02).cuda()
         model, rope, cache = self.build(return_cache=True)
         model.eval()
-        cache.seq_start = self.seq_len - 1
-        cache.bs_start = 0
-        cache.chunk_start = (self.seq_len - 1) // self.chunk_size
+        cache.reset_cache()
+        cache.set_seq(self.seq_len - 1)
         _, rope_kwargs = rope.step(self.seq_len - 1, self.seq_len, "cuda", self.dtype)
         @torch.amp.autocast("cuda", enabled=True, dtype=self.dtype)
         def gen():
@@ -90,8 +87,7 @@ if __name__ == "__main__":
     for i in range(7):
         print("seq: {}, bs: {}".format(seq_list[i], bs_list[i]))
         model = RAT(bs_list[i], seq_list[i], 16, config)
-        # train_ms = model.bench_train()
-        train_ms = 0
+        train_ms = model.bench_train()
         context_ms = model.bench_context()
         gen_ms = model.bench_gen()
         print("train: {:.2f}, context: {:.2f}, gen: {:.4f}".format(train_ms, context_ms, gen_ms))

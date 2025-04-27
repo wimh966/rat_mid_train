@@ -1,11 +1,9 @@
-_name_: rat_interleave
+_name_: local_attention
 d_model: ${model.backbone.d_model}
+window_size: 1024
 d_head: 64
 num_head: ${eval:${.d_model} // ${.d_head}}
 k_channel: ${.d_head}
 bias: ${model.backbone.bias}
-ngroups: 2
-init: ${model.backbone.init}
-chunk_size: 16
-chunk_size1: 64
 ln: ${model.backbone.ln}
+init: ${model.backbone.init}

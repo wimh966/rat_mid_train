@@ -28,13 +28,13 @@ class Attention:
         self.dtype = dtype
 
     def build(self, return_cache=False):
-        rnn = attention_module(**self.config, layer_id=0).cuda()
+        attention = attention_module(**self.config, layer_id=0).cuda()
         rope = RoPE(dim=self.config.d_head, max_seq_len=self.seq_len, base=10000, device="cuda")
         torch._dynamo.reset()
         if return_cache:
             cache = AttentionCache(self.bs, self.seq_len, self.config.num_head, self.config.d_head, 1, dtype=self.dtype, device="cuda")
-            return torch.compile(rnn), rope, cache
-        return torch.compile(rnn), rope
+            return torch.compile(attention), rope, cache
+        return torch.compile(attention), rope
 
     def bench_train(self, seed=1005):
         torch.cuda.manual_seed(seed)
@@ -53,8 +53,7 @@ class Attention:
         inp = (torch.randn(self.bs, self.seq_len, self.config.d_model) * 0.02).cuda()
         model, rope, cache = self.build(return_cache=True)
         model.eval()
-        cache.bs_start = 0
-        cache.seq_start = 0
+        cache.reset_cache()
         _, rope_kwargs = rope(0, self.seq_len, "cuda", self.dtype)
         @torch.amp.autocast("cuda", enabled=True, dtype=self.dtype)
         def context():
@@ -67,8 +66,8 @@ class Attention:
         inp = (torch.randn(self.bs, 1, self.config.d_model) * 0.02).cuda()
         model, rope, cache = self.build(return_cache=True)
         model.eval()
-        cache.bs_start = 0
-        cache.seq_start = self.seq_len - 1
+        cache.reset_cache()
+        cache.set_seq(self.seq_len - 1)
         _, rope_kwargs = rope.step(self.seq_len - 1, self.seq_len, "cuda", self.dtype)
         @torch.amp.autocast("cuda", enabled=True, dtype=self.dtype)
         def gen():

@@ -1,12 +1,13 @@
 # @package _global_
 defaults:
   - /data: fineweb_edu/llama
-  - /model/backbone: sequence
-  - /model/backbone/layer@model.backbone.seq_cell: attention_interleave
+  - /model/backbone: sequence_interleave
+  - /model/backbone/layer@model.backbone.seq_cell: local_attention
+  - /model/backbone/layer@model.backbone.seq_cell1: attention
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
   - /model/head: lm
   - /model/embedding: lm
-  - /model/embedding@model.embedding.pe: rope_interrope
+  - /model/embedding@model.embedding.pe: rope
   - /task: lm
   - /optim/lr_scheduler: cosine
   - /optim/optimizer: adamw
@@ -34,12 +35,15 @@ model:
     dropout: 0.0
     bias: false
     ln: rmsnorm
+    interleave_step: 2
     init:
       _name_: fixed
       initializer_range: 0.02
     seq_cell:
       d_head: 128
-      chunk_size: 16
+      window_size: 1024
+    seq_cell1:
+      d_head: 128
 task:
   ignore_index: -100
 
