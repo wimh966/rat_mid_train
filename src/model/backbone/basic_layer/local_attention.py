@@ -18,7 +18,7 @@ class LocalAttention(Base):
         num_head=8,
         bias=False,
         init=None,
-        window_size=1024,
+        window_size=1023,
         ln="rmsnorm",
         **kwargs,
     ):
