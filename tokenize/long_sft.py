@@ -16,8 +16,6 @@ def tokenize(dataset, tokenizer, num_proc, max_length):
         enc = LlamaTokenizer.from_pretrained("huggyllama/llama-7b")
         def tokenize_process(example):
             ids = enc(example["question"] + example["answer"] + "</s>", truncation=False, padding=False, add_special_tokens=False)["input_ids"]
-            source_ids = enc(example["question"], truncation=False, padding=False, add_special_tokens=False)["input_ids"]
-            source_ids_len = len(source_ids)
             if len(ids) < max_length:
                 input_ids = ids + [2] * (max_length - len(ids))
                 labels = ids[1:] + [2] + [-100] * (max_length - len(ids))

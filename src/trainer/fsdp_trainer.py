@@ -176,21 +176,25 @@ class FSDPTrainer:
         # save checkpoint by step
         if not self.is_save_checkpoint:
             return
-        if (self.step + 1) % self.save_interval == 0 or self.step + 1 == self.max_step:
+        if self.step == 0 or (self.step + 1) % self.save_interval == 0 or self.step + 1 == self.max_step:
             ckpt_path = os.path.join(self.save_dir, f"{self.step}.pth")
-            FSDP.set_state_dict_type(self.task_wrapper, StateDictType.FULL_STATE_DICT, FullStateDictConfig(rank0_only=False), FullOptimStateDictConfig(rank0_only=False))
-            smd = self.task_wrapper.state_dict()
-            sod = FSDP.optim_state_dict(self.task_wrapper, self.optimizer)
-            ckpt = {
-                "task": smd,
-                "config": self.config,
-                "params": self.task.nparams,
-                "step": self.step,
-                "optimizer": sod,
-                "lr_scheduler": self.lr_scheduler.state_dict(),
-                "resume_kwargs": resume_kwargs,
-            }
-            torch.save(ckpt, ckpt_path)
+            fullstate_config = FullStateDictConfig(rank0_only=True)
+            fulloptim_config = FullOptimStateDictConfig(rank0_only=True)
+            with FSDP.state_dict_type(self.task_wrapper, state_dict_type=StateDictType.FULL_STATE_DICT,
+                                      state_dict_config=fullstate_config,
+                                      optim_state_dict_config=fulloptim_config):
+                model_state = self.task_wrapper.state_dict()
+                optim_state = FSDP.optim_state_dict(self.task_wrapper, self.optimizer)
+                if self.gpu_id == 0:
+                    ckpt = {
+                        "task": model_state,
+                        "config": self.config,
+                        "step": self.step,
+                        "optimizer": optim_state,
+                        "lr_scheduler": self.lr_scheduler.state_dict(),
+                        "resume_kwargs": resume_kwargs,
+                    }
+                    torch.save(ckpt, ckpt_path)
         dist.barrier()
 
     def load_checkpoint(self):
@@ -203,6 +207,7 @@ class FSDPTrainer:
 
         latest_checkpoint = find_latest_checkpoint()
         if latest_checkpoint is not None:
+            dist.barrier()
             print("load checkpoint from {}".format(latest_checkpoint))
             torch.serialization.add_safe_globals([EasyDict]) 
             ckpt = torch.load(latest_checkpoint, map_location=self.device)
@@ -212,6 +217,7 @@ class FSDPTrainer:
             self.optimizer.load_state_dict(optim_state_dict)
             self.lr_scheduler.load_state_dict(ckpt["lr_scheduler"])
             self.step = ckpt["step"]
+            dist.barrier()
             return ckpt["resume_kwargs"]
         return {}
 

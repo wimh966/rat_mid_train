@@ -175,7 +175,6 @@ class Trainer:
             ckpt = {
                 "task": self.task.state_dict(),
                 "config": self.config,
-                "params": self.task.nparams,
                 "step": self.step,
                 "optimizer": self.optimizer.state_dict(),
                 "lr_scheduler": self.lr_scheduler.state_dict(),
