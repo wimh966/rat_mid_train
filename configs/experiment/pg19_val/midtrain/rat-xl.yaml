@@ -63,7 +63,7 @@ trainer:
   log_interval: 20
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /home/xwei/fake_path/sequence_model/midtrain_1B_10BT_fineweb/ratl16_${..model.backbone.seq_cell.chunk_size}.pth
+  pretrained_path: /home/xwei/fake_path/sequence_model/midtrain_1B_10BT_fineweb/ratl${..model.backbone.seq_cell.chunk_size}.pth
   fsdp:
     sharding_strategy: 1 # 1-> FULL_SHARD
 
