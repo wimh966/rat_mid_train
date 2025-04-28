@@ -23,12 +23,12 @@ data:
 
 optim:
   optimizer:
-    lr: 8.0e-5 # 0.1x of the pre-train lr
+    lr: 1.0e-6
     weight_decay: 0.1
     betas: [0.9,0.95]
   lr_scheduler:
     warmup_iter: 0.05 # keep the same with the pre-training
-    eta_min: 1.0e-6
+    eta_min: 0.0
 
 wandb:
   job_type: long_sft
