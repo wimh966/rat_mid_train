@@ -2,8 +2,8 @@ _name_: long_sft_llama
 seq_len: 4096
 num_bytes: 2
 vocab_size: 32000
-batch_size: 1
-global_batch_size: 1
+batch_size: 2
+global_batch_size: 512
 train:
   _name_: sft_ordered
   tokenized_input_path: /home/xwei/fake_path/dataset/long_sft/llama-train-${..seq_len}-inputs.bin
@@ -14,7 +14,6 @@ train:
   seq_len: ${..seq_len}
   vocab_size: ${..vocab_size}
   limit_tokens: -1
-  seed: 0
 val:
   _name_: sft_ordered
   tokenized_input_path: /home/xwei/fake_path/dataset/long_sft/llama-test-${..seq_len}-inputs.bin
