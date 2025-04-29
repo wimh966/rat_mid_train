@@ -5,6 +5,7 @@ import wandb
 import math
 import torch
 import random
+import time
 import numpy as np
 from easydict import EasyDict
 from triton.testing import do_bench
@@ -80,14 +81,20 @@ def bench_context_interleave(inps, cache, task: LMTask):
 @torch.no_grad()
 def bench_gen(inps, seq_len, cache, task: LMTask):
     task.eval()
-    # benchmark the whole sequence there
-    @torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16)
-    def gen():
+    with torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16):
         cache.reset_cache()
+        # warmup for 10 steps
+        for i in range(10):
+            task.step(inps, seq_start=0, cache=cache)
+        torch.cuda.synchronize()
+        start_time = time.time()
         for i in range(seq_len):
             cache.set_seq(i)
             task.step(inps, seq_start=i, cache=cache)
-    return do_bench(gen)
+        torch.cuda.synchronize()
+        end_time = time.time()
+        total_time = end_time - start_time
+    return total_time
 
 
 @torch.no_grad()
@@ -168,10 +175,11 @@ def main(config):
                                     model_config=config.model,
                                     device="cuda",
                                     dtype=torch.float32))
+    print(task)
     task = task.to("cuda").to(torch.float32)
     torch._dynamo.reset()
     task = torch.compile(task)
-    train_ms = bench_train(inputs, labels, task)
+    # train_ms = bench_train(inputs, labels, task)
     if config.model.backbone._name_ == "interleave":
         cache = get_cache_interleave(config)
         context_ms = bench_context_interleave(inputs, cache, task)
@@ -180,7 +188,7 @@ def main(config):
         cache = get_cache(config)
         context_ms = bench_context(inputs, cache, task)
         gen_ms = bench_gen(inputs[:, 0:1], config.data.seq_len, cache, task)
-    print("the train ms is {:.2f}, the context ms is {:.2f}, and the gen ms is {:.2f}".format(train_ms, context_ms, gen_ms))
+    print("the context is {:.2f}ms, and the gen is {:.2f}s".format(context_ms, gen_ms))
 
 
 if __name__ == "__main__":
