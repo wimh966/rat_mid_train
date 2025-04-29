@@ -182,13 +182,14 @@ def main(config):
     # train_ms = bench_train(inputs, labels, task)
     if config.model.backbone._name_ == "interleave":
         cache = get_cache_interleave(config)
-        context_ms = bench_context_interleave(inputs, cache, task)
+        # context_ms = bench_context_interleave(inputs, cache, task)
         gen_ms = bench_gen_interleave(inputs[:, 0:1], config.data.seq_len, cache, task)
     else:
         cache = get_cache(config)
-        context_ms = bench_context(inputs, cache, task)
+        # context_ms = bench_context(inputs, cache, task)
         gen_ms = bench_gen(inputs[:, 0:1], config.data.seq_len, cache, task)
-    print("the context is {:.2f}ms, and the gen is {:.2f}s".format(context_ms, gen_ms))
+    # print("the context is {:.2f}ms, and the gen is {:.2f}s".format(context_ms, gen_ms))
+    print("the gen is {:.2f}s".format(gen_ms))
 
 
 if __name__ == "__main__":
