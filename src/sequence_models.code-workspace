@@ -43,6 +43,9 @@
 		{
 			"name": "mad-lab",
 			"path": "../../mad-lab"
+		},
+		{
+			"path": "../../../LongBench"
 		}
 	],
 	"settings": {
