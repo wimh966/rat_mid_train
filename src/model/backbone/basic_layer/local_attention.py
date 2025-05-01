@@ -69,7 +69,8 @@ class LocalAttention(Base):
         k = k.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         q, k = self.apply_rope(q, k, **kwargs)
         if cache is not None: # (b a l p)
-            k_window, x_window = k[:, :, max(-seq_len, -self.window_size):], x[:, :, max(-seq_len, -self.window_size):]
+            window_shift = kwargs.get("seq_end", seq_len) - self.window_size
+            k_window, x_window = k[:, :, max(0, window_shift):], x[:, :, max(0, window_shift):]
             cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs, :, cache.seq_start: cache.seq_start + k_window.shape[2]].copy_(k_window)
             cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs, :, cache.seq_start: cache.seq_start + x_window.shape[2]].copy_(x_window)
         block_mask = fla.create_block_mask(self.block_causal_mask, 1, 1, q.shape[2], k.shape[2], device="cuda")

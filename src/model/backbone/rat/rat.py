@@ -83,8 +83,14 @@ class RAT(Base):
         x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model), (x, g, k))
         g = g.repeat(1, 1, 1, 2) # (b c l d)
         intra_xk = ascan(g, ((1.0 - g) * torch.cat([x, k], dim=-1))).to(torch.bfloat16)
-        intra_x = intra_xk[..., :self.d_model].reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
-        intra_k = intra_xk[..., self.d_model:].reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
+        intra_x, intra_k = intra_xk[..., :self.d_model].reshape(bs, seq_len, self.d_model), intra_xk[..., self.d_model:].reshape(bs, seq_len, self.d_model)
+        if cache is not None:
+            shift = kwargs.get("seq_end", seq_len)
+            cache.cache[self.layer_id][2][cache.bs_start: cache.bs_start + bs].copy_(intra_k[:, shift - 1: shift])
+            cache.cache[self.layer_id][3][cache.bs_start: cache.bs_start + bs].copy_(intra_x[:, shift - 1: shift])
+
+        intra_x = intra_x.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
+        intra_k = intra_k.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         q, intra_k = self.apply_rope(q, intra_k, **kwargs)
         chunk_intra_k = intra_k[..., self.chunk_size - 1: : self.chunk_size, :]
         chunk_intra_x = intra_x[..., self.chunk_size - 1: : self.chunk_size, :]
@@ -92,7 +98,6 @@ class RAT(Base):
         if cache is not None:
             cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs, :, cache.chunk_start: cache.chunk_start + num_chunk].copy_(chunk_intra_k)
             cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs, :, cache.chunk_start: cache.chunk_start + num_chunk].copy_(chunk_intra_x)
-            # TODO: consider the case when seq_len is not multiple of chunks, then also saves the last token value here
 
         block_mask = fla.create_block_mask(self.block_causal_mask, 1, 1, q.shape[2], num_chunk, device="cuda")
         inter_out, inter_lse = fla.flex_attention(q, chunk_intra_k, chunk_intra_x, scale=self.softmax_scale, block_mask=block_mask, return_lse=True)
@@ -122,10 +127,13 @@ class RAT(Base):
         q, new_k = self.apply_rope(q, new_k, **kwargs)
         kcache[:, :, cache.chunk_start: cache.chunk_start + 1].copy_(new_k)
         vcache[:, :, cache.chunk_start: cache.chunk_start + 1].copy_(new_x)
-        attn_out = F.scaled_dot_product_attention(q,
-                                                  kcache[:, :, :cache.chunk_start + 1],
-                                                  vcache[:, :, :cache.chunk_start + 1],
-                                                  is_causal=False).transpose(1, 2).reshape(bs, seq_len, self.d_model)
+        if cache.chunk_start == 0:
+            attn_out = new_x
+        else:
+            attn_out = F.scaled_dot_product_attention(q,
+                                                    kcache[:, :, :cache.chunk_start + 1],
+                                                    vcache[:, :, :cache.chunk_start + 1],
+                                                    is_causal=False).transpose(1, 2).reshape(bs, seq_len, self.d_model)
         final_out = self.prepare_output(attn_out, z) + shortcut
         return final_out
 
