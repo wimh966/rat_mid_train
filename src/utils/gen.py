@@ -1,6 +1,7 @@
 import torch
 import math
 import copy
+from datasets import load_dataset
 from transformers import LlamaTokenizer
 import torch.nn.functional as F
 from ..model.backbone.cache import AttentionCache, LocalAttentionCache, RNNCache, RATCache
@@ -69,6 +70,9 @@ max_new_tokens_dict = {
 
 
 cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/sft/downloads"
+
+def get_test_set(data):
+    return load_dataset('THUDM/LongBench', data, split="test", cache_dir=cache_dir)
 
 
 @torch.no_grad()
