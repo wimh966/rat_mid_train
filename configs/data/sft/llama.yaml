@@ -1,6 +1,7 @@
 _name_: narrativeqa
 seq_len: 4096
 num_bytes: 2
+ignore_input_index: 2
 vocab_size: 32000
 batch_size: 2
 global_batch_size: 512

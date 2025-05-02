@@ -80,9 +80,9 @@ class LMTask(BaseTask):
             assert self.head.d_output == self.embedding.d_input
             self.head.vocab_head.weight = self.embedding.vocab_embedding.weight
 
-    def forward(self, input_ids: torch.LongTensor = None, seq_start=0, cache=None):
-        embedding_out, kwargs = self.embedding(input_ids, seq_start)
-        backbone_out = self.backbone(embedding_out, cache, **kwargs)
+    def forward(self, input_ids: torch.LongTensor = None, seq_start=0, cache=None, **kwargs):
+        embedding_out, emb_kwargs = self.embedding(input_ids, seq_start)
+        backbone_out = self.backbone(embedding_out, cache, **kwargs, **emb_kwargs)
         final_out = self.head(backbone_out)
         return final_out
 

@@ -155,7 +155,9 @@ class RoPEInterRoPE(nn.Module):
         return None, {"rope": rope_emb["rope"], f"interrope_{self.interrope.chunk_size}": interrope_emb[f"interrope_{self.interrope.chunk_size}"]}
 
     def step(self, seq_start, seq_end, device, dtype):
-        raise NotImplementedError
+        _, rope_emb = self.rope.step(seq_start, seq_end, device, dtype)
+        _, interrope_emb = self.interrope.step(seq_start, seq_end, device, dtype)
+        return None, {"rope": rope_emb["rope"], f"interrope_{self.interrope.chunk_size}": interrope_emb[f"interrope_{self.interrope.chunk_size}"]}
 
 
 @pe_registry.register("interrope_interrope")

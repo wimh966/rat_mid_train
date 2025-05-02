@@ -35,6 +35,7 @@ from src.utils.registry import (
     optimizer_registry,
     metric_registry
 )
+from src.utils.gen import get_cache
 
 
 def set_seed(seed):
@@ -112,50 +113,6 @@ def bench_gen_interleave(inps, seq_len, cache, task: LMTask):
     return do_bench(gen)
 
 
-def get_attention_cache(bs, seq_len, num_layers, seq_cell):
-    cache = AttentionCache(bs, seq_len, seq_cell.num_head, seq_cell.d_head, num_layers, dtype=torch.bfloat16, device="cuda")
-    return cache
-
-
-def get_rnn_cache(bs, seq_len, num_layers, seq_cell):
-    cache = RNNCache(bs, seq_cell.d_model, num_layers, dtype=torch.bfloat16, device="cuda")
-    return cache
-
-
-def get_rat_cache(bs, seq_len, num_layers, seq_cell):
-    max_num_chunk = math.ceil(seq_len / seq_cell.chunk_size)
-    cache = RATCache(bs, max_num_chunk, seq_cell.chunk_size, seq_cell.num_head, seq_cell.d_head, seq_cell.d_model, num_layers, dtype=torch.bfloat16, device="cuda")
-    return cache
-
-
-def get_local_attention_cache(bs, seq_len, num_layers, seq_cell):
-    cache = LocalAttentionCache(bs, seq_cell.window_size, seq_cell.num_head, seq_cell.d_head, num_layers, dtype=torch.bfloat16, device="cuda")
-    return cache
-
-
-cache_factory = {
-    "attention": get_attention_cache,
-    "rnn": get_rnn_cache,
-    "rat": get_rat_cache,
-    "local_attention": get_local_attention_cache,
-}
-
-
-def get_cache(config):
-    cache_fn = cache_factory[config.model.backbone.seq_cell._name_]
-    cache = cache_fn(config.data.batch_size, config.data.seq_len, config.model.backbone.num_layers, config.model.backbone.seq_cell)
-    return cache
-
-
-def get_cache_interleave(config):
-    num_seq_cell1 = config.model.backbone.num_layers // config.model.backbone.interleave_step
-    cache_fn = cache_factory[config.model.backbone.seq_cell._name_]
-    cache_0 = cache_fn(config.data.batch_size, config.data.seq_len, config.model.backbone.num_layers - num_seq_cell1, config.model.backbone.seq_cell)
-    cache_fn = cache_factory[config.model.backbone.seq_cell1._name_]
-    cache_1 = cache_fn(config.data.batch_size, config.data.seq_len, num_seq_cell1, config.model.backbone.seq_cell)
-    return (cache_0, cache_1)
-
-
 @hydra.main(
     version_base=None,
     config_path="../../configs",
@@ -180,13 +137,10 @@ def main(config):
     torch._dynamo.reset()
     task = torch.compile(task)
     # train_ms = bench_train(inputs, labels, task)
-    if config.model.backbone._name_ == "interleave":
-        cache = get_cache_interleave(config)
-        # context_ms = bench_context_interleave(inputs, cache, task)
+    cache = get_cache(config)
+    if "interleave" in config.model.backbone._name_:
         gen_ms = bench_gen_interleave(inputs[:, 0:1], config.data.seq_len, cache, task)
     else:
-        cache = get_cache(config)
-        # context_ms = bench_context(inputs, cache, task)
         gen_ms = bench_gen(inputs[:, 0:1], config.data.seq_len, cache, task)
     # print("the context is {:.2f}ms, and the gen is {:.2f}s".format(context_ms, gen_ms))
     print("the gen is {:.2f}s".format(gen_ms))

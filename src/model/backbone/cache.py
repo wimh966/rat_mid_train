@@ -61,8 +61,8 @@ class LocalAttentionCache: # k after rope
             self.cache[i] = (kcache, vcache)
 
     def set_seq(self, i):
-        self.seq_end = min(self.window_size, i)
-        self.seq_start = i % self.window_size
+        self.seq_end = min(self.window_size, i) # the position to temporarily store the current token
+        self.seq_start = i % self.window_size # the position to store the current token for next token's usage.
 
     def reset_cache(self, ):
         self.seq_start = 0

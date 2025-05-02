@@ -3,6 +3,8 @@ import numpy as np
 import time
 from tqdm import tqdm
 import torch
+import json
+import os
 from collections import defaultdict
 from typing import Union
 import torch.distributed as dist
@@ -16,6 +18,7 @@ from ..utils.registry import (
     lr_scheduler_registry,
     optimizer_registry,
 )
+from ..utils import gen as gen_util
 from ..task.task import LMTask
 
 
@@ -52,6 +55,49 @@ class LMTrainer(trainer.Trainer):
         val_loss = (ddp_loss / ddp_samples).item()
         val_metric = self.task.metric.compute()
         return val_loss, val_metric.item()
+
+    @torch.no_grad()
+    @torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16)
+    def generate(self):
+        self.task_wrapper.eval()
+        cache = gen_util.get_cache(self.config)
+        assert self.config.data.batch_size == 1
+        with open(os.path.join(self.save_dir, f"{self.config.data._name_}_rank{self.gpu_id}.jsonl"), "w", encoding="utf-8") as f:
+            for i, (inputs, labels, *extra_args) in enumerate(self.val_loader):
+                if isinstance(cache, tuple):
+                    cache[0].reset_cache()
+                    cache[1].reset_cache()
+                else:
+                    cache.reset_cache()
+                inputs = inputs.to("cuda", non_blocking=True)
+                pos = inputs[0].tolist().index(self.config.data.ignore_input_index) - 1
+                preds = self.task(input_ids=inputs, seq_start=0, cache=cache, seq_end=pos + 1).to(torch.float32)
+                start_token = torch.argmax(preds[:, pos: pos + 1], dim=-1)
+                generated = gen_util.generate_greedy_search(self.task, cache, self.config, start_token, pos + 1)
+                json.dump({"pred": generated}, f, ensure_ascii=False)
+                f.write('\n')
+                # all needs to be written to match with answers
+        if self.gpu_id == 0:
+            # merge results
+            answer_path = os.path.join(os.path.dirname(self.config.data.train.tokenized_input_path), "test.jsonl")
+            answer_list = []
+            with open(answer_path, "r", encoding="utf-8") as f_ans:
+                for line in f_ans:
+                    ans_item = json.loads(line)
+                    answer_list.append(ans_item.get("answer", None))  # or .get("answers")
+
+            output_path = os.path.join(self.save_dir, f"{self.config.data._name_}.jsonl")
+            with open(output_path, "w", encoding="utf-8") as fout:
+                index = 0
+                for r in range(self.ngpus):
+                    file_path = os.path.join(self.save_dir, f"{self.config.data._name_}_rank{r}.jsonl")
+                    with open(file_path, "r", encoding="utf-8") as fin:
+                        for line in fin:
+                            item = json.loads(line)
+                            item["answers"] = answer_list[index]
+                            fout.write(json.dumps(item) + "\n")
+                            index += 1
+        dist.barrier()
 
     def print_info(self, type="init"):
         if self.gpu_id not in [-1, 0]:

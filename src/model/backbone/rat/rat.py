@@ -131,9 +131,9 @@ class RAT(Base):
             attn_out = new_x
         else:
             attn_out = F.scaled_dot_product_attention(q,
-                                                    kcache[:, :, :cache.chunk_start + 1],
-                                                    vcache[:, :, :cache.chunk_start + 1],
-                                                    is_causal=False).transpose(1, 2).reshape(bs, seq_len, self.d_model)
+                                                      kcache[:, :, :cache.chunk_start + 1],
+                                                      vcache[:, :, :cache.chunk_start + 1],
+                                                      is_causal=False).transpose(1, 2).reshape(bs, seq_len, self.d_model)
         final_out = self.prepare_output(attn_out, z) + shortcut
         return final_out
 

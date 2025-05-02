@@ -3,7 +3,7 @@ from datasets import load_dataset, load_from_disk
 import os
 
 
-cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/sft/"
+cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/sft/downloads"
 
 
 PROMPT_DICT = {
@@ -26,9 +26,9 @@ PROMPT_DICT = {
 }
 
 
-def load_sft_dataset(task):
+def load_sft_dataset(task, split="train"):
     if task == "narrativeqa":
-        # columns are context, question, answer
+        # columns are context, question, answer, no flat on test split
         def flatten_answers(batch):
             result = {"id": [], "context": [], "question": [], "answer": []}
             for i in range(len(batch["id"])):
@@ -37,13 +37,23 @@ def load_sft_dataset(task):
                     result["context"].append(batch["context"][i])
                     result["question"].append(batch["question"][i])
                     result["answer"].append(a)
-            return result        
-        # ds = load_dataset("yzhuang/narrative_qa", cache_dir=cache_dir).shuffle(seed=1234)
-        # ds_flat = ds.map(flatten_answers, remove_columns=ds['train'].column_names, batched=True)
-        # ds_flat.save_to_disk(os.path.join(cache_dir, "narrativeqa/narrativeqa_flat"))
-        # print(ds_flat['train'][0])
-        # print(f"before flat: {len(ds['train'])}, after flat: {len(ds_flat['train'])}")
-        ds = load_from_disk(os.path.join(cache_dir, "narrativeqa/narrativeqa_flat"))
-        return ds
+            return result
+        if split == "test":
+            # ds = load_dataset("yzhuang/narrative_qa", cache_dir=cache_dir)["test"]
+            ds = load_dataset('THUDM/LongBench', task, split=split, cache_dir=cache_dir)
+            return ds.rename_columns({"input": "question", "answers": "answer", "context": "context"})
+        else:
+            path = os.path.join(cache_dir, "narrativeqa/narrativeqa_flat")
+            if os.path.isdir(path):
+                ds = load_from_disk(os.path.join(cache_dir, "narrativeqa/narrativeqa_flat"))
+            else:
+                ds = load_dataset("yzhuang/narrative_qa", cache_dir=cache_dir)
+                ds_flat = ds.map(flatten_answers, remove_columns=ds['train'].column_names, batched=True).shuffle(seed=1234)
+                ds_flat.save_to_disk(os.path.join(cache_dir, "narrativeqa/narrativeqa_flat"))
+                print(ds_flat['train'][0])
+                print(f"before flat: {len(ds['train'])}, after flat: {len(ds_flat['train'])}")
+                ds = load_from_disk(os.path.join(cache_dir, "narrativeqa/narrativeqa_flat"))
+            return ds[split]
     else:
         raise NotImplementedError
+ 
