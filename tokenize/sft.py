@@ -5,8 +5,14 @@ import numpy as np
 from tqdm import tqdm
 from transformers import LlamaTokenizer
 from sft_util import PROMPT_DICT, load_sft_dataset
+
 prefill_max_len_dict = {
-    4096: 3840
+    "narrativeqa": {
+        4096: 3840
+    },
+    "qmsum": {
+        4096: 3584
+    }
 }
 
 
@@ -18,7 +24,7 @@ def tokenize(dataset, task, num_proc, max_length, split="train"):
     org_max_length = max_length
     enc = LlamaTokenizer.from_pretrained("huggyllama/llama-7b")
     if split == "test":
-        max_length = prefill_max_len_dict.get(max_length)
+        max_length = prefill_max_len_dict.get(task).get(max_length)
 
     def tokenize_process(example):
         prompt_template = PROMPT_DICT[task]
@@ -71,8 +77,8 @@ def main(args):
     # we do generation on test set. now here is only train
     print(dset)
     new_dset = tokenize(dset, args.task, args.num_proc, args.max_length, args.split) # get the train split here
-    save_to_npmemmap("input_ids", new_dset, f"llama-{args.split}-{args.max_length}-inputs", args.max_length)
-    save_to_npmemmap("labels", new_dset, f"llama-{args.split}-{args.max_length}-labels", args.max_length)
+    save_to_npmemmap("input_ids", new_dset, f"llama-{args.split}-{args.max_length}-inputs-flat", args.max_length)
+    save_to_npmemmap("labels", new_dset, f"llama-{args.split}-{args.max_length}-labels-flat", args.max_length)
 
 
 if __name__ == "__main__":

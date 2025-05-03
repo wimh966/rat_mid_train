@@ -20,6 +20,7 @@ from ..utils.registry import (
 )
 from ..utils import gen as gen_util
 from ..task.task import LMTask
+from ..model.backbone.cache import LocalAttentionCache
 
 
 class LMTrainer(trainer.Trainer):
@@ -74,6 +75,12 @@ class LMTrainer(trainer.Trainer):
                 inputs = inputs.to("cuda", non_blocking=True)
                 pos = inputs[0].tolist().index(self.config.data.ignore_input_index) - 1
                 preds = self.task(input_ids=inputs, seq_start=0, cache=cache, seq_end=pos + 1).to(torch.float32)
+                if isinstance(cache, tuple) and isinstance(cache[0], LocalAttentionCache):
+                    cache[0].seq_start = min(cache[0].window_size - 1, pos)
+                elif isinstance(cache, tuple) and isinstance(cache[1], LocalAttentionCache):
+                    cache[1].seq_start = min(cache[1].window_size - 1, pos)
+                elif isinstance(cache, LocalAttentionCache):
+                    cache.seq_start = min(cache.window_size - 1, pos)
                 start_token = torch.argmax(preds[:, pos: pos + 1], dim=-1)
                 generated = gen_util.generate_greedy_search(self.task, cache, self.config, start_token, pos + 1)
                 json.dump({"pred": generated, "answers": test_set[i]["answers"]}, f, ensure_ascii=False)

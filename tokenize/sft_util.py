@@ -43,17 +43,16 @@ def load_sft_dataset(task, split="train"):
             ds = load_dataset('THUDM/LongBench', task, split=split, cache_dir=cache_dir)
             return ds.rename_columns({"input": "question", "answers": "answer", "context": "context"})
         else:
-            path = os.path.join(cache_dir, "narrativeqa/narrativeqa_flat")
+            path = os.path.join(cache_dir, "narrativeqa_flat")
             if os.path.isdir(path):
-                ds = load_from_disk(os.path.join(cache_dir, "narrativeqa/narrativeqa_flat"))
+                ds = load_from_disk(path)
             else:
                 ds = load_dataset("yzhuang/narrative_qa", cache_dir=cache_dir)
                 ds_flat = ds.map(flatten_answers, remove_columns=ds['train'].column_names, batched=True).shuffle(seed=1234)
-                ds_flat.save_to_disk(os.path.join(cache_dir, "narrativeqa/narrativeqa_flat"))
+                ds_flat.save_to_disk(path)
                 print(ds_flat['train'][0])
                 print(f"before flat: {len(ds['train'])}, after flat: {len(ds_flat['train'])}")
-                ds = load_from_disk(os.path.join(cache_dir, "narrativeqa/narrativeqa_flat"))
+                ds = load_from_disk(path)
             return ds[split]
     else:
         raise NotImplementedError
- 

@@ -62,13 +62,12 @@ class LocalAttentionCache: # k after rope
 
     def set_seq(self, i):
         self.seq_end = min(self.window_size, i) # the position to temporarily store the current token
-        self.seq_start = i % self.window_size # the position to store the current token for next token's usage.
+        self.seq_start = (self.seq_start + 1) % self.window_size
 
     def reset_cache(self, ):
         self.seq_start = 0
         self.seq_end = 0
         self.bs_start = 0
-
 
 class RNNCache:
 
@@ -127,6 +126,7 @@ class RATCache:
     def set_seq(self, i):
         self.seq_start = i
         self.chunk_start = i // self.chunk_size
+        print(i, self.seq_start, self.chunk_start)
 
     def reset_cache(self, ):
         self.seq_start = 0
