@@ -1,6 +1,7 @@
 
 from datasets import load_dataset, load_from_disk
 import os
+import json
 
 
 cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/sft/downloads"
@@ -39,9 +40,9 @@ def load_sft_dataset(task, split="train"):
                     result["answer"].append(a)
             return result
         if split == "test":
-            # ds = load_dataset("yzhuang/narrative_qa", cache_dir=cache_dir)["test"]
-            ds = load_dataset('THUDM/LongBench', task, split=split, cache_dir=cache_dir)
-            return ds.rename_columns({"input": "question", "answers": "answer", "context": "context"})
+            return load_dataset("yzhuang/narrative_qa", cache_dir=cache_dir)["test"]
+            # ds = load_dataset('THUDM/LongBench', task, split=split, cache_dir=cache_dir)
+            # return ds.rename_columns({"input": "question", "answers": "answer", "context": "context"})
         else:
             path = os.path.join(cache_dir, "narrativeqa_flat")
             if os.path.isdir(path):
@@ -54,5 +55,16 @@ def load_sft_dataset(task, split="train"):
                 print(f"before flat: {len(ds['train'])}, after flat: {len(ds_flat['train'])}")
                 ds = load_from_disk(path)
             return ds[split]
+    elif task == "qmsum":
+        if split == "test":
+            ds = load_dataset("pszemraj/qmsum-cleaned", "no-prefix", split=split, cache_dir=cache_dir)
+            ds = ds.rename_columns({"prompt": "input", "input": "context", "output": "answer"})
+            output_path = os.path.join(os.path.dirname(cache_dir), f"{task}/test.jsonl")
+            with open(output_path, 'w', encoding='utf-8') as f:
+                for example in ds:
+                    answer_entry = example['answer']
+                    json.dump(answer_entry, f, ensure_ascii=False)
+                    f.write('\n')
+            return ds
     else:
         raise NotImplementedError

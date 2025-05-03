@@ -77,8 +77,8 @@ def main(args):
     # we do generation on test set. now here is only train
     print(dset)
     new_dset = tokenize(dset, args.task, args.num_proc, args.max_length, args.split) # get the train split here
-    save_to_npmemmap("input_ids", new_dset, f"llama-{args.split}-{args.max_length}-inputs-flat", args.max_length)
-    save_to_npmemmap("labels", new_dset, f"llama-{args.split}-{args.max_length}-labels-flat", args.max_length)
+    save_to_npmemmap("input_ids", new_dset, f"llama-{args.split}-{args.max_length}-inputs", args.max_length)
+    save_to_npmemmap("labels", new_dset, f"llama-{args.split}-{args.max_length}-labels", args.max_length)
 
 
 if __name__ == "__main__":
