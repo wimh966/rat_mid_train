@@ -1,13 +1,18 @@
 from argparse import ArgumentParser
 import os
 import copy
+from attr import s
 import numpy as np
 from tqdm import tqdm
 from transformers import LlamaTokenizer
 from sft_util import PROMPT_DICT, load_sft_dataset
 
+
 prefill_max_len_dict = {
     "narrativeqa": {
+        4096: 3840
+    },
+    "narrativeqa_full": {
         4096: 3840
     },
     "qmsum": {
@@ -15,9 +20,44 @@ prefill_max_len_dict = {
     }
 }
 
-
 cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/sft/"
-# we do not need to use any prompt here
+
+
+def tokenize_answer_only(dataset, task, num_proc, max_length, split="train"):
+    org_max_length = max_length
+    enc = LlamaTokenizer.from_pretrained("huggyllama/llama-7b")
+    if split == "test":
+        max_length = prefill_max_len_dict.get(task).get(max_length)
+    def tokenize_process(example):
+        prompt_template = PROMPT_DICT[task]
+        prompt = prompt_template.format_map(example)
+        ids = enc(prompt, truncation=False, padding=False, add_special_tokens=False)["input_ids"]
+        labels = [-100] * (len(ids) - 1)
+        if split != "test":
+            answer_ids = enc(example["answer"], truncation=False, padding=False, add_special_tokens=False)["input_ids"]
+            ids = ids + answer_ids
+            labels = labels + answer_ids
+        # truncation the middle part
+        if len(ids) >= max_length:
+            half = (max_length - 1) // 2
+            second_half = max_length - 1 - half
+            ids = ids[:half] + ids[-second_half:]
+            labels = labels[:half] + labels[-second_half + 1:]
+            assert len(ids) < max_length, len(ids)
+        input_ids = ids + [2] * (org_max_length - len(ids))
+        labels = labels + [2] + [-100] * (org_max_length - len(ids))
+        assert len(input_ids) == len(labels)
+        out = {'input_ids': input_ids, 'labels': labels}
+        return out
+
+    tokenized = dataset.map(
+        tokenize_process,
+        desc="tokenizing the splits",
+        num_proc=num_proc,
+    )
+    print(tokenized)
+    print(tokenized["input_ids"][0], tokenized["labels"][0])
+    return tokenized
 
 
 def tokenize(dataset, task, num_proc, max_length, split="train"):
@@ -57,7 +97,7 @@ def save_to_npmemmap(split, dset, path, max_length):
     arr_len = dset.num_rows
     dtype = np.int16  # (can do since enc.max_token_value == 32000 is < 2**16)
     arr = np.memmap(filename, dtype=dtype, mode="w+", shape=(arr_len, max_length))
-    total_batches = 200
+    total_batches = 10
 
     idx = 0
     for batch_idx in tqdm(range(total_batches), desc=f"writing {filename}"):
@@ -76,7 +116,7 @@ def main(args):
     dset = load_sft_dataset(args.task, args.split)
     # we do generation on test set. now here is only train
     print(dset)
-    new_dset = tokenize(dset, args.task, args.num_proc, args.max_length, args.split) # get the train split here
+    new_dset = tokenize_answer_only(dset, args.task, args.num_proc, args.max_length, args.split) # get the train split here
     save_to_npmemmap("input_ids", new_dset, f"llama-{args.split}-{args.max_length}-inputs", args.max_length)
     save_to_npmemmap("labels", new_dset, f"llama-{args.split}-{args.max_length}-labels", args.max_length)
 

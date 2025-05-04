@@ -58,7 +58,7 @@ trainer:
   max_epoch: 1
   load_checkpoint: true
   save_checkpoint: true
-  save_interval: 0.2
+  save_interval: 1.0
   log_interval: 20
   eval_when_log: true
   dtype: bfloat16

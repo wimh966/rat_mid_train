@@ -55,6 +55,7 @@ trainer:
   global_batch_size: ${data.global_batch_size}
   gradient_clipping: 1.0
   max_epoch: 1
+  save_interval: 1.0
   load_checkpoint: true
   save_checkpoint: true
   log_interval: 20

@@ -46,6 +46,7 @@ def get_cache(config):
 
 max_new_tokens_dict = {
     "narrativeqa": 128,
+    "narrativeqa_full": 128,
     "qasper": 128,
     "multifieldqa_en": 64,
     "multifieldqa_zh": 64,
@@ -89,7 +90,7 @@ def generate_greedy_search(
     input_ids: [B, 1]
     returns: [B, 1 + max_new_tokens]
     """
-    enc = LlamaTokenizer.from_pretrained("huggyllama/llama-7b")
+    enc = LlamaTokenizer.from_pretrained("huggyllama/llama-7b", cache_dir=cache_dir)
     generated = []
     generated.append(input_ids.item())
     max_new_tokens = max_new_tokens_dict.get(config.data._name_)

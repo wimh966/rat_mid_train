@@ -62,10 +62,19 @@ class LMTrainer(trainer.Trainer):
     def generate(self):
         self.task_wrapper.eval()
         cache = gen_util.get_cache(self.config)
-        assert self.config.data.batch_size == 1
-        assert self.ngpus == 1
+        # generate sample one by one
         with open(os.path.join(self.save_dir, f"{self.config.data._name_}_rank{self.gpu_id}.jsonl"), "w", encoding="utf-8") as f:
-            for i, (inputs, labels, *extra_args) in enumerate(self.val_loader):
+            test_data_path = os.path.join(os.path.dirname(self.config.data.val.tokenized_input_path), f"llama-test-{self.config.data.seq_len}-inputs.bin")
+            test_data = np.memmap(test_data_path, mode="r", dtype=np.int16)
+            nsamples = len(test_data) // self.config.data.seq_len
+            nsamples_per_gpu = nsamples // self.ngpus
+            sample_st = nsamples_per_gpu * self.gpu_id
+            sample_ed = nsamples_per_gpu * (self.gpu_id + 1)
+            if sample_ed + nsamples_per_gpu > nsamples:
+                sample_ed = nsamples
+            for i in range(sample_st, sample_ed):
+                inputs = test_data[i * self.config.data.seq_len: (i + 1) * self.config.data.seq_len]
+                inputs = torch.from_numpy(inputs.astype(np.int64)).pin_memory().to("cuda", non_blocking=True).unsqueeze(0)
                 if isinstance(cache, tuple):
                     cache[0].reset_cache()
                     cache[1].reset_cache()
@@ -84,8 +93,7 @@ class LMTrainer(trainer.Trainer):
                 generated = gen_util.generate_greedy_search(self.task, cache, self.config, start_token, pos + 1)
                 json.dump({"pred": generated}, f, ensure_ascii=False)
                 f.write('\n')
-                if i > 100:
-                    break
+        dist.barrier()
         if self.gpu_id == 0:
             # merge results
             answer_path = os.path.join(os.path.dirname(self.config.data.train.tokenized_input_path), "test.jsonl")
@@ -104,7 +112,8 @@ class LMTrainer(trainer.Trainer):
                         for line in fin:
                             item = json.loads(line)
                             item["answers"] = answer_list[index]
-                            fout.write(json.dumps(item) + "\n")
+                            json.dump(item, fout, ensure_ascii=False)
+                            fout.write("\n")
                             index += 1
         dist.barrier()
 

@@ -126,7 +126,6 @@ class RATCache:
     def set_seq(self, i):
         self.seq_start = i
         self.chunk_start = i // self.chunk_size
-        print(i, self.seq_start, self.chunk_start)
 
     def reset_cache(self, ):
         self.seq_start = 0
