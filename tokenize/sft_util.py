@@ -1,4 +1,4 @@
-from datasets import load_dataset, load_from_disk
+from datasets import load_dataset, load_from_disk, concatenate_datasets
 import os
 import random
 import json
@@ -9,8 +9,11 @@ cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/sft/downloads"
 
 
 PROMPT_DICT = {
-    "narrativeqa": "Story: {context}\n\nQuestion: {input}\n\nAnswer:",
+    "narrativeqa_summary": "Story: {context}\n\nQuestion: {input}\n\nAnswer:",
+    "narrativeqa_text": "Story: {context}\n\nQuestion: {input}\n\nAnswer:",
     "narrativeqa_full": "Story: {context}\n\nQuestion: {input}\n\nAnswer:",
+    "qmsum": "Transcript: {context}\n\nQuestion: {input}\n\nAnswer:",
+    "govreport": "Report: {context}\n\nSummary:",
     # "narrativeqa": "You are given a story, which can be either a novel or a movie script, and a question. Answer the question asconcisely as you can, using a single phrase if possible. Do not provide any explanation.\n\nStory: {context}\n\nNow, answer the question based on the story asconcisely as you can, using a single phrase if possible. Do not provide any explanation.\n\nQuestion: {input}\n\nAnswer:",
     # "qasper": "You are given a scientific article and a question. Answer the question as concisely as you can, using a single phrase or sentence if possible. If the question cannot be answered based on the information in the article, write \"unanswerable\". If the question is a yes/no question, answer \"yes\", \"no\", or \"unanswerable\". Do not provide any explanation.\n\nArticle: {context}\n\n Answer the question based on the above article as concisely as you can, using a single phrase or sentence if possible. If the question cannot be answered based on the information in the article, write \"unanswerable\". If the question is a yes/no question, answer \"yes\", \"no\", or \"unanswerable\". Do not provide any explanation.\n\nQuestion: {input}\n\nAnswer:",
     # "multifieldqa_en": "Read the following text and answer briefly.\n\n{context}\n\nNow, answer the following question based on the above text, only give me the answer and do not output any other words.\n\nQuestion: {input}\nAnswer:",
@@ -56,76 +59,64 @@ def save_test_answer(ds, task):
             f.write('\n')
 
 
-def deduplicate_by_id(ds):
-    grouped = defaultdict(list)
-    for i, ex in enumerate(ds):
-        story_id = ex["id"]
-        grouped[story_id].append(i)
-    MAX_PER_STORY = 4
-    selected_indices = []
-    for indices in grouped.values():
-        k = min(MAX_PER_STORY, len(indices))
-        sampled = random.sample(indices, k)
-        selected_indices.extend(sampled)
-    # 生成新 dataset
-    filtered_ds = ds.select(selected_indices)
-    return filtered_ds
-
-
 def load_sft_dataset(task, split="train"):
-    if task == "narrativeqa":
-        ds = load_dataset("lighteval/narrative_qa_helm", split=split, cache_dir=cache_dir)
-        ds = ds.rename_columns({"passage": "context", "question": "input", "references": "answer"})
-        print(ds)
+    if task in ["narrativeqa_summary", "narrativeqa_text", "narrativeqa_full"]:
+        ds = load_dataset("deepmind/narrativeqa", split=split)
+        path = os.path.join(os.path.dirname(cache_dir), f"narrativeqa/{split}")
+        if os.path.isdir(path):
+            ds = load_from_disk(path)
+        else:
+            answer_choice = "answer1"
+            def preprocess(example):
+                summary = example["document"]["summary"]["text"]
+                text = example["document"]["text"]
+                full_text = summary + "\n\n" + text
+                question = example["question"]["text"]
+                answer1 = example["answers"][0]["text"]
+                answer2 = example["answers"][1]["text"]
+                if answer_choice == "answer1":
+                    return {"question": question, "summary": summary, "text": text, "full_text": full_text, "answer": answer1}
+                elif answer_choice == "answer2":
+                    return {"question": question, "summary": summary, "text": text, "full_text": full_text, "answer": answer2}
+                else:
+                    return {"question": question, "summary": summary, "text": text, "full_text": full_text, "answer": [answer1, answer2]}
+            if split == "test":
+                answer_choice = "both"
+                ds = ds.map(preprocess, remove_columns=ds.column_names, batched=False).shuffle(seed=1234)
+            else:
+                answer_choice = "answer1"
+                ds1 = ds.map(preprocess, remove_columns=ds.column_names, batched=False)
+                answer_choice = "answer2"
+                ds2 = ds.map(preprocess, remove_columns=ds.column_names, batched=False)
+                ds = concatenate_datasets([ds1, ds2]).shuffle(seed=1234)
+            ds.save_to_disk(path)
+        if task == "narrativeqa_summary":
+            ds = ds.rename_columns({"question": "input", "summary": "context", "answer": "answer"})
+        elif task == "narrativeqa_text":
+            ds = ds.rename_columns({"question": "input", "text": "context", "answer": "answer"})
+        else:
+            ds = ds.rename_columns({"question": "input", "full_text": "context", "answer": "answer"})
+        print(ds["input"][0], ds["answer"][0])
         if split == "test":
             save_test_answer(ds, task)
-            return ds
-        else:
-            path = os.path.join(os.path.dirname(cache_dir), f"{task}/flat_{split}")
-            if os.path.isdir(path):
-                ds = load_from_disk(path)
-            else:
-                ds_flat = ds.map(flatten_answers, batched=True).shuffle(seed=1234)
-                # ds_flat = ds_flat.rename_columns({"context_flat": "context", "input_flat": "input", "answer_flat": "answer"})
-                ds_flat.save_to_disk(path)
-                print("after flat", ds_flat)
-                print(ds_flat["input"][0], ds_flat["answer"][0])
-                ds = load_from_disk(path)
-            return ds
-    elif task == "narrativeqa_full":
-        ds = load_dataset("yzhuang/narrative_qa", split=split, cache_dir=cache_dir)
-        ds = ds.rename_columns({"context": "context", "question": "input", "answer": "answer"})
-        print(ds)
-        if split == "test":
-            # ds = deduplicate_by_id(ds)
-            save_test_answer(ds, task)
-            print("after deduplication", ds)
-            return ds
-        else:
-            # ds = deduplicate_by_id(ds)
-            # print("after deduplication", ds)
-            path = os.path.join(os.path.dirname(cache_dir), f"{task}/flat_{split}")
-            if os.path.isdir(path):
-                ds = load_from_disk(path)
-            else:
-                ds_flat = ds.map(flatten_answers, remove_columns=ds.column_names, batched=True).shuffle(seed=1234)
-                ds_flat = ds_flat.rename_columns({"context_flat": "context", "input_flat": "input", "answer_flat": "answer"})
-                ds_flat.save_to_disk(path)
-                print("after flat", ds_flat)
-                print(ds_flat["input"][0], ds_flat["answer"][0])
-                ds = load_from_disk(path)
-            return ds
-    # columns are context, question, answer, no flat on test split
+        return ds
     elif task == "qmsum":
         if split == "test":
             ds = load_dataset('THUDM/LongBench', task, split=split, cache_dir=cache_dir)
             # ds = load_dataset("pszemraj/qmsum-cleaned", "no-prefix", split=split, cache_dir=cache_dir)
             ds = ds.rename_columns({"input": "input", "context": "context", "answers": "answer"})
-            output_path = os.path.join(os.path.dirname(cache_dir), f"{task}/test.jsonl")
-            with open(output_path, 'w', encoding='utf-8') as f:
-                for answer in ds['answer']:
-                    json.dump({"answer": answer[0]}, f, ensure_ascii=False)
-                    f.write('\n')
+            save_test_answer(ds, task)
             return ds
+        else:
+            ds = load_dataset("pszemraj/qmsum-cleaned", "no-prefix", cache_dir=cache_dir, split=split).shuffle(seed=1234)
+            ds = ds.rename_columns({"prompt": "input", "input": "context", "output": "answer"})
+            return ds
+    elif task == "govreport":
+        from datasets import load_dataset
+        ds = load_dataset("ccdv/govreport-summarization", split=split, cache_dir=cache_dir).shuffle(seed=1234)
+        ds = ds.rename_columns({"report": "context", "summary": "answer"})
+        if split == "test":
+            save_test_answer(ds, task)
+        return ds
     else:
         raise NotImplementedError

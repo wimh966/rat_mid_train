@@ -45,8 +45,10 @@ def get_cache(config):
 
 
 max_new_tokens_dict = {
-    "narrativeqa": 128,
+    "narrativeqa_summary": 128,
+    "narrativeqa_text": 128,
     "narrativeqa_full": 128,
+    "qmsum": 384,
     "qasper": 128,
     "multifieldqa_en": 64,
     "multifieldqa_zh": 64,
@@ -54,8 +56,7 @@ max_new_tokens_dict = {
     "2wikimqa": 32,
     "musique": 32,
     "dureader": 128,
-    "gov_report": 512,
-    "qmsum": 512,
+    "govreport": 512,
     "multi_news": 512,
     "vcsum": 512,
     "trec": 64,

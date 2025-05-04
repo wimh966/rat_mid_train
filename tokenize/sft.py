@@ -9,13 +9,19 @@ from sft_util import PROMPT_DICT, load_sft_dataset
 
 
 prefill_max_len_dict = {
-    "narrativeqa": {
+    "narrativeqa_summary": {
+        4096: 3840
+    },
+    "narrativeqa_text": {
         4096: 3840
     },
     "narrativeqa_full": {
         4096: 3840
     },
     "qmsum": {
+        4096: 3712 # at most 300 generated tokens
+    },
+    "govreport": {
         4096: 3584
     }
 }
