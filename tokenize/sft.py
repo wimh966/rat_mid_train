@@ -19,10 +19,19 @@ prefill_max_len_dict = {
         4096: 3840
     },
     "qmsum": {
-        4096: 3712 # at most 300 generated tokens
+        4096: 3712 # to generate 384 tokens at most 300 generated tokens
     },
     "govreport": {
+        4096: 3584 # to generate 512 tokens
+    },
+    "billsum": {
         4096: 3584
+    },
+    "musique": {
+        4096: 4032
+    },
+    "wikisum": {
+        4096: 3840
     }
 }
 

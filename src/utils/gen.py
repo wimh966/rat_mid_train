@@ -55,6 +55,7 @@ max_new_tokens_dict = {
     "hotpotqa": 32,
     "2wikimqa": 32,
     "musique": 32,
+    "wikisum": 256,
     "dureader": 128,
     "govreport": 512,
     "multi_news": 512,
