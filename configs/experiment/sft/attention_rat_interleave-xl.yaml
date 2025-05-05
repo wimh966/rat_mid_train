@@ -27,7 +27,7 @@ optim:
     betas: [0.9,0.95]
   lr_scheduler:
     warmup_iter: 0.05 # keep the same with the pre-training
-    eta_min: 0.0
+    eta_min: 1.0e-6
 
 wandb:
   job_type: sft_${..data._name_}
