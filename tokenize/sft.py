@@ -10,30 +10,26 @@ from sft_util import PROMPT_DICT, load_sft_dataset
 
 prefill_max_len_dict = {
     "narrativeqa_summary": {
-        4096: 3840
+        4096: 3840,
+        16384: 16256,
     },
     "narrativeqa_text": {
-        4096: 3840
+        4096: 3840,
+        16384: 16256,
     },
     "narrativeqa_full": {
         4096: 3840
     },
     "qmsum": {
-        4096: 3712 # to generate 384 tokens at most 300 generated tokens
-    },
-    "govreport": {
-        4096: 3584 # to generate 512 tokens
-    },
-    "billsum": {
-        4096: 3584
-    },
-    "musique": {
-        4096: 4032
+        4096: 3712, # to generate 384 tokens at most 300 generated tokens
+        16384: 16000,
     },
     "wikisum": {
-        4096: 3840
+        4096: 3840,
+        16384: 16128,
     }
 }
+
 
 cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/sft/"
 

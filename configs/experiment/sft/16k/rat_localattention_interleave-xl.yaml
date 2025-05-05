@@ -49,6 +49,9 @@ model:
     seq_cell1:
       d_head: 128
       chunk_size: 16
+  embedding:
+    pe:
+      base: 500000
 task:
   ignore_index: -100
 

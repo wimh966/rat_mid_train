@@ -48,6 +48,9 @@ model:
       window_size: 1024
     seq_cell1:
       d_head: 128
+  embedding:
+    pe:
+      base: 500000
 task:
   ignore_index: -100
 
