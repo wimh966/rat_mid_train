@@ -66,3 +66,5 @@ trainer:
   eval_when_log: true
   dtype: bfloat16
   pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/16k/attention_ratl${..model.backbone.seq_cell.chunk_size}_l${..model.backbone.interleave_step}.pth
+  fsdp:
+    sharding_strategy: 1 # 1-> FULL_SHARD
