@@ -197,7 +197,18 @@ class Trainer:
             print("load checkpoint from {}".format(latest_checkpoint))
             torch.serialization.add_safe_globals([EasyDict]) 
             ckpt = torch.load(latest_checkpoint, map_location=self.device)
-            self.task.load_state_dict(ckpt["task"])
+        if latest_checkpoint is not None:
+            print("load checkpoint from {}".format(latest_checkpoint))
+            torch.serialization.add_safe_globals([EasyDict])
+            ckpt = torch.load(latest_checkpoint, map_location=self.device)
+            state_dict = ckpt["task"]
+            new_state_dict = {}
+            for k, v in state_dict.items():
+                if "_orig_mod." in k:
+                    new_state_dict[k.replace("_orig_mod.", "")] = v
+                else:
+                    new_state_dict[k] = v
+            self.task.load_state_dict(new_state_dict)
             self.optimizer.load_state_dict(ckpt["optimizer"])
             self.lr_scheduler.load_state_dict(ckpt["lr_scheduler"])
             self.step = ckpt["step"]
