@@ -127,10 +127,7 @@ def main(args):
     dset = load_sft_dataset(args.task, args.split)
     # we do generation on test set. now here is only train
     print(dset)
-    if args.max_length == 16384:
-        new_dset = tokenize(dset, args.task, args.num_proc, args.max_length, args.split) # get the train split here
-    else:
-        new_dset = tokenize_answer_only(dset, args.task, args.num_proc, args.max_length, args.split) # get the train split here
+    new_dset = tokenize_answer_only(dset, args.task, args.num_proc, args.max_length, args.split) # get the train split here
     save_to_npmemmap("input_ids", new_dset, f"llama-{args.split}-{args.max_length}-inputs", args.max_length)
     save_to_npmemmap("labels", new_dset, f"llama-{args.split}-{args.max_length}-labels", args.max_length)
 
