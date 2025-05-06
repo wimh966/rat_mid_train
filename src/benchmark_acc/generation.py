@@ -29,10 +29,7 @@ for registry in registries:
 def main(config):
     print(config)
     gpu_id = int(os.getenv("RANK", -1))
-    if hasattr(config.trainer, "fsdp"):
-        trainer = LMFSDPTrainer(config)
-    else:
-        trainer = LMTrainer(config)
+    trainer = LMTrainer(config)
     dist.barrier()
     print("Begin to generate!")
     trainer.generate()
