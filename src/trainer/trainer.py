@@ -195,10 +195,6 @@ class Trainer:
         latest_checkpoint = find_latest_checkpoint()
         if latest_checkpoint is not None:
             print("load checkpoint from {}".format(latest_checkpoint))
-            torch.serialization.add_safe_globals([EasyDict]) 
-            ckpt = torch.load(latest_checkpoint, map_location=self.device)
-        if latest_checkpoint is not None:
-            print("load checkpoint from {}".format(latest_checkpoint))
             torch.serialization.add_safe_globals([EasyDict])
             ckpt = torch.load(latest_checkpoint, map_location=self.device)
             state_dict = ckpt["task"]
