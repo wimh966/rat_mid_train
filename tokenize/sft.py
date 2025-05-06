@@ -18,7 +18,8 @@ prefill_max_len_dict = {
         16384: 16256,
     },
     "narrativeqa_full": {
-        4096: 3840
+        4096: 3840,
+        16384: 16256,
     },
     "qmsum": {
         4096: 3712, # to generate 384 tokens at most 300 generated tokens

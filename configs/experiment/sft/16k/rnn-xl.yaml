@@ -41,9 +41,6 @@ model:
     init:
       _name_: fixed
       initializer_range: 0.02
-  embedding:
-    pe:
-      base: 500000
 task:
   ignore_index: -100
 
