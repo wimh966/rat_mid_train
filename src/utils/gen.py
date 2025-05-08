@@ -85,6 +85,8 @@ def generate_greedy_search(
     config,
     input_ids: torch.Tensor,
     seq_start: int = 2048,
+    max_new_tokens: int=-1,
+    enc=None,
 ):
     """
     Beam search decoding.
@@ -92,10 +94,12 @@ def generate_greedy_search(
     input_ids: [B, 1]
     returns: [B, 1 + max_new_tokens]
     """
-    enc = LlamaTokenizer.from_pretrained("huggyllama/llama-7b", cache_dir=cache_dir)
+    if enc is None:
+        enc = LlamaTokenizer.from_pretrained("huggyllama/llama-7b", cache_dir=cache_dir)
+    if max_new_tokens == -1:
+        max_new_tokens = max_new_tokens_dict.get(config.data._name_)
     generated = []
     generated.append(input_ids.item())
-    max_new_tokens = max_new_tokens_dict.get(config.data._name_)
     for step in range(seq_start, seq_start + max_new_tokens):
         if isinstance(cache, tuple):
             cache[0].set_seq(step)
