@@ -31,7 +31,7 @@ optim:
     eta_min: 1.0e-6
 
 wandb:
-  job_type: fineweb_mid_training_fsdp
+  job_type: fineweb_mid_training_16k
 
 model:
   backbone:
@@ -62,7 +62,7 @@ trainer:
   save_interval: 1.0
   load_checkpoint: true
   save_checkpoint: true
-  log_interval: 20
+  log_interval: 100
   eval_when_log: true
   dtype: bfloat16
   pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/16k/attention_localattention_l${..model.backbone.interleave_step}.pth
