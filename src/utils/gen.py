@@ -74,8 +74,16 @@ max_new_tokens_dict = {
 
 cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/sft/downloads"
 
+
 def get_test_set(data):
     return load_dataset('THUDM/LongBench', data, split="test", cache_dir=cache_dir)
+
+
+def apply_repetition_penalty(logits, input_ids, penalty=1.2):
+    token_tensor = torch.tensor(input_ids, dtype=torch.long, device=logits.device).unsqueeze(0).unsqueeze(1)
+    score = logits.gather(2, token_tensor)  # shape: (B, 1, D)
+    score = torch.where(score < 0, score * penalty, score / penalty)
+    logits.scatter_(2, token_tensor, score)
 
 
 @torch.no_grad()
@@ -87,6 +95,7 @@ def generate_greedy_search(
     seq_start: int = 2048,
     max_new_tokens: int=-1,
     enc=None,
+    repetition_penalty=1.0,
 ):
     """
     Beam search decoding.
@@ -106,7 +115,9 @@ def generate_greedy_search(
             cache[1].set_seq(step)
         else:
             cache.set_seq(step)
-        logits = model.step(input_ids=input_ids, seq_start=step, cache=cache).to(torch.float32)
+        logits = model.step(input_ids=input_ids, seq_start=step, cache=cache).to(torch.float32).contiguous()
+        if repetition_penalty != 1.0:
+            apply_repetition_penalty(logits, generated, repetition_penalty)
         next_token = torch.argmax(logits, dim=-1)  # [B, 1]
         input_ids = next_token
         generated.append(next_token.item())

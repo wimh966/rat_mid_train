@@ -54,7 +54,7 @@ trainer:
   log_interval: 20
   eval_when_log: true
   dtype: bfloat16
-  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/16k/rnn.pth
+  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/16k_continued/rnn.pth
   fsdp:
     sharding_strategy: 1 # 1-> FULL_SHARD
 
