@@ -68,6 +68,7 @@ class LocalAttention:
         model.eval()
         cache.reset_cache()
         cache.set_seq(self.seq_len - 1)
+        cache.seq_start = (self.seq_len - 1) % self.window_size # 0 prefill
         _, rope_kwargs = rope.step(self.seq_len - 1, self.seq_len, "cuda", self.dtype)
         @torch.amp.autocast("cuda", enabled=True, dtype=self.dtype)
         def gen():
