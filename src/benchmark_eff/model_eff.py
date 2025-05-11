@@ -35,7 +35,7 @@ from src.utils.registry import (
     optimizer_registry,
     metric_registry
 )
-from src.utils.gen import get_cache
+import src.utils.gen as gen_util
 
 
 def set_seed(seed):
@@ -69,48 +69,53 @@ def bench_context(inps, cache, task: LMTask):
 
 
 @torch.no_grad()
-def bench_context_interleave(inps, cache, task: LMTask):
+@torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16)
+def bench_gen(inps, seq_len, config, task: LMTask):
     task.eval()
-    cache[0].reset_cache()
-    cache[1].reset_cache()
-    @torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16)
-    def context():
-        task(inps, seq_start=0, cache=cache)
-    return do_bench(context)
-
-
-@torch.no_grad()
-def bench_gen(inps, seq_len, cache, task: LMTask):
-    task.eval()
-    with torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16):
+    cache = gen_util.get_cache(config)
+    if isinstance(cache, tuple):
+        cache[0].reset_cache()
+        cache[1].reset_cache()
+    else:
         cache.reset_cache()
-        # warmup for 10 steps
-        for i in range(10):
-            task.step(inps, seq_start=0, cache=cache)
-        torch.cuda.synchronize()
-        start_time = time.time()
-        for i in range(seq_len):
-            cache.set_seq(i)
-            task.step(inps, seq_start=i, cache=cache)
-        torch.cuda.synchronize()
-        end_time = time.time()
-        total_time = end_time - start_time
+    # warmup
+    for i in range(10):
+        task.step(inps, seq_start=0, cache=cache)
+
+    if isinstance(cache, tuple) and isinstance(cache[0], LocalAttentionCache):
+        cache[0].seq_start = -1
+    elif isinstance(cache, tuple) and isinstance(cache[1], LocalAttentionCache):
+        cache[1].seq_start = -1
+    elif isinstance(cache, LocalAttentionCache):
+        cache.seq_start = -1
+
+    torch.cuda.synchronize()
+    start_time = time.time()
+
+    for i in range(seq_len):
+        cache.set_seq(i)
+        task.step(inps, seq_start=i, cache=cache)
+    torch.cuda.synchronize()
+    end_time = time.time()
+    total_time = end_time - start_time
     return total_time
 
 
 @torch.no_grad()
-def bench_gen_interleave(inps, seq_len, cache, task: LMTask):
-    task.eval()
-    # benchmark the whole sequence there
-    @torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16)
-    def gen():
-        cache[0].reset_cache()
-        cache[1].reset_cache()
-        for i in range(seq_len - 1, seq_len):
-            cache[0].set_seq(i)
-            cache[1].set_seq(i)
-            task.step(inps, seq_start=i, cache=cache)
-    return do_bench(gen)
+def check_mx_bs(task, config, seq_end):
+    for batch_size in range(4096, 8192, 16):
+        try:
+            config.data.batch_size = batch_size
+            cache = gen_util.get_cache(config)
+            cur_inp = torch.randn(batch_size, seq_end, config.model.backbone.d_model).cuda()
+            task(input_ids=cur_inp, seq_start=0, cache=cache, seq_end=seq_end)
+            del cache
+            torch.cuda.empty_cache()
+        except RuntimeError as e:
+            if "out of memory" in str(e):
+                torch.cuda.empty_cache()
+                print(batch_size)
+            raise e  # not an OOM error, re-raise
 
 
 @hydra.main(
@@ -122,28 +127,19 @@ def main(config):
     print(config)
     set_seed(1005)
     config = EasyDict(OmegaConf.to_container(config, resolve=True, throw_on_missing=True))
-    val_loader = util_config.instantiate(registry=data_registry, config=config.data.val)
-    val_loader_iter = iter(val_loader)
-    inputs, labels, *extra_args = next(val_loader_iter)
-    inputs = inputs.to("cuda", non_blocking=True)
-    labels = labels.to("cuda", non_blocking=True)
     task = (util_config.instantiate(task_registry,
                                     config=config.task,
                                     model_config=config.model,
                                     device="cuda",
                                     dtype=torch.float32))
     print(task)
-    task = task.to("cuda").to(torch.float32)
+    task = task.to("cuda").to(torch.bfloat16)
     torch._dynamo.reset()
     task = torch.compile(task)
-    # train_ms = bench_train(inputs, labels, task)
-    cache = get_cache(config)
-    if "interleave" in config.model.backbone._name_:
-        gen_ms = bench_gen_interleave(inputs[:, 0:1], config.data.seq_len, cache, task)
-    else:
-        gen_ms = bench_gen(inputs[:, 0:1], config.data.seq_len, cache, task)
+    check_mx_bs(task, config, 2048)
+    # gen_ms = bench_gen(inputs[:, 0:1], config.data.seq_len, config, task)
     # print("the context is {:.2f}ms, and the gen is {:.2f}s".format(context_ms, gen_ms))
-    print("the gen is {:.2f}s".format(gen_ms))
+    # print("the gen is {:.2f}s".format(gen_ms))
 
 
 if __name__ == "__main__":
