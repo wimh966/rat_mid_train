@@ -31,7 +31,7 @@ optim:
     eta_min: 1.0e-6
 
 wandb:
-  job_type: fineweb_mid_training_16k
+  job_type: fineweb_mid_training_16k_4k
 
 model:
   backbone:
@@ -59,12 +59,12 @@ trainer:
   global_batch_size: ${data.global_batch_size}
   gradient_clipping: 1.0
   max_epoch: 1
-  save_interval: 1.0
+  save_interval: 0.2
   load_checkpoint: true
   save_checkpoint: true
   log_interval: 100
-  eval_when_log: true
+  eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/16k/attention_localattention_l${..model.backbone.interleave_step}.pth
+  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/attention_localattention_l${..model.backbone.interleave_step}.pth
   fsdp:
     sharding_strategy: 1 # 1-> FULL_SHARD

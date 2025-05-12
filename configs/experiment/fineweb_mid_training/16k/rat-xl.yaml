@@ -30,7 +30,7 @@ optim:
     eta_min: 1.0e-6
 
 wandb:
-  job_type: fineweb_mid_training_16k
+  job_type: fineweb_mid_training_16k_4k
 
 model:
   backbone:
@@ -62,6 +62,6 @@ trainer:
   log_interval: 100
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/16k/ratl${..model.backbone.seq_cell.chunk_size}.pth
+  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/ratl${..model.backbone.seq_cell.chunk_size}.pth
   fsdp:
     sharding_strategy: 1 # 1-> FULL_SHARD
