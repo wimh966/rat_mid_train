@@ -72,27 +72,35 @@ def bench_context(inps, cache, task: LMTask):
 @torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16)
 def bench_gen(seq_len, batch_size, config, task: LMTask, seq_start: int):
     task.eval()
+    config.data.batch_size = batch_size
     cache = gen_util.get_cache(config)
-    if isinstance(cache, tuple):
-        cache[0].reset_cache()
-        cache[1].reset_cache()
-    else:
-        cache.reset_cache()
+    def prepare_cache():
+        if isinstance(cache, tuple):
+            cache[0].reset_cache()
+            cache[1].reset_cache()
+        else:
+            cache.reset_cache()
+        if isinstance(cache, tuple) and isinstance(cache[0], LocalAttentionCache):
+            cache[0].seq_start = seq_start - 1
+        elif isinstance(cache, tuple) and isinstance(cache[1], LocalAttentionCache):
+            cache[1].seq_start = seq_start - 1
+        elif isinstance(cache, LocalAttentionCache):
+            cache.seq_start = seq_start - 1
+    prepare_cache()
     # warmup
     cur_inp = torch.ones(batch_size, 1, dtype=torch.long).cuda()
-    for i in range(10):
-        task.step(cur_inp, seq_start=0, cache=cache)
-
-    if isinstance(cache, tuple) and isinstance(cache[0], LocalAttentionCache):
-        cache[0].seq_start = seq_start - 1
-    elif isinstance(cache, tuple) and isinstance(cache[1], LocalAttentionCache):
-        cache[1].seq_start = seq_start - 1
-    elif isinstance(cache, LocalAttentionCache):
-        cache.seq_start = seq_start - 1
+    for i in range(seq_start, seq_len):
+        if isinstance(cache, tuple):
+            cache[0].set_seq(i)
+            cache[1].set_seq(i)
+        else:
+            cache.set_seq(i)
+        task.step(cur_inp, seq_start=i, cache=cache)
+    print("finish warmup!")
+    prepare_cache()
 
     torch.cuda.synchronize()
     start_time = time.time()
-
     for i in range(seq_start, seq_len):
         if isinstance(cache, tuple):
             cache[0].set_seq(i)
@@ -110,7 +118,7 @@ def bench_gen(seq_len, batch_size, config, task: LMTask, seq_start: int):
 @torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16)
 def check_mx_bs(task: LMTask, config, seq_start):
 
-    for batch_size in range(256, 512, 16):
+    for batch_size in range(400000, 500000, 16):
         torch._dynamo.reset()
         try:
             config.data.batch_size = batch_size
@@ -161,8 +169,9 @@ def main(config):
     torch._dynamo.reset()
     task = torch.compile(task)
     seq_start = 3072
-    check_mx_bs(task, config, seq_start)
-    gen_ms = bench_gen(config.data.seq_len, batch_size=256, config=config, task=task, seq_start=seq_start)
+    # check_mx_bs(task, config, seq_start)
+    torch.cuda.empty_cache()
+    gen_ms = bench_gen(config.data.seq_len, batch_size=736, config=config, task=task, seq_start=seq_start)
     # print("the context is {:.2f}ms, and the gen is {:.2f}s".format(context_ms, gen_ms))
     print("the gen is {:.2f}s".format(gen_ms))
 
