@@ -102,6 +102,7 @@ def bench_gen(inps, seq_len, config, task: LMTask):
 
 
 @torch.no_grad()
+@torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16)
 def check_mx_bs(task: LMTask, config, seq_end):
     for batch_size in range(256, 512, 16):
         torch._dynamo.reset()
@@ -110,14 +111,14 @@ def check_mx_bs(task: LMTask, config, seq_end):
             cache = gen_util.get_cache(config)
             cur_inp = torch.ones(batch_size, seq_end, dtype=torch.long).cuda()
             out = task(input_ids=cur_inp, seq_start=0, cache=cache, seq_end=seq_end)[:, seq_end - 1: seq_end]
+            out = torch.argmax(out, dim=-1)
             print(out.shape)
-            task.step(input_ids=out, seq_start=0, cache=cache)
             del cache
             torch.cuda.empty_cache()
         except RuntimeError as e:
             torch.cuda.empty_cache()
-            print("the batch size is {}".format(batch_size))
-            raise e  # not an OOM error, re-raise
+            print("the batch size is {}".format(batch_size - 16))
+            raise e
 
 @hydra.main(
     version_base=None,
