@@ -102,21 +102,22 @@ def bench_gen(inps, seq_len, config, task: LMTask):
 
 
 @torch.no_grad()
-def check_mx_bs(task, config, seq_end):
-    for batch_size in range(4096, 8192, 16):
+def check_mx_bs(task: LMTask, config, seq_end):
+    for batch_size in range(256, 512, 16):
+        torch._dynamo.reset()
         try:
             config.data.batch_size = batch_size
             cache = gen_util.get_cache(config)
-            cur_inp = torch.randn(batch_size, seq_end, config.model.backbone.d_model).cuda()
-            task(input_ids=cur_inp, seq_start=0, cache=cache, seq_end=seq_end)
+            cur_inp = torch.ones(batch_size, seq_end, dtype=torch.long).cuda()
+            out = task(input_ids=cur_inp, seq_start=0, cache=cache, seq_end=seq_end)[:, seq_end - 1: seq_end]
+            print(out.shape)
+            task.step(input_ids=out, seq_start=0, cache=cache)
             del cache
             torch.cuda.empty_cache()
         except RuntimeError as e:
-            if "out of memory" in str(e):
-                torch.cuda.empty_cache()
-                print(batch_size)
+            torch.cuda.empty_cache()
+            print("the batch size is {}".format(batch_size))
             raise e  # not an OOM error, re-raise
-
 
 @hydra.main(
     version_base=None,

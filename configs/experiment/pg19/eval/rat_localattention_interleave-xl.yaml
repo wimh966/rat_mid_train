@@ -66,4 +66,4 @@ trainer:
   log_interval: 20
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/ratl${..model.backbone.seq_cell.chunk_size}_localattention_l2.pth
+  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/ratl${..model.backbone.seq_cell1.chunk_size}_localattention_l2.pth
