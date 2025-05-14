@@ -70,7 +70,7 @@ def bench_context(inps, cache, task: LMTask):
 
 @torch.no_grad()
 @torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16)
-def bench_gen(inps, seq_len, config, task: LMTask):
+def bench_gen(seq_len, batch_size, config, task: LMTask, seq_start: int):
     task.eval()
     cache = gen_util.get_cache(config)
     if isinstance(cache, tuple):
@@ -79,22 +79,27 @@ def bench_gen(inps, seq_len, config, task: LMTask):
     else:
         cache.reset_cache()
     # warmup
+    cur_inp = torch.ones(batch_size, 1, dtype=torch.long).cuda()
     for i in range(10):
-        task.step(inps, seq_start=0, cache=cache)
+        task.step(cur_inp, seq_start=0, cache=cache)
 
     if isinstance(cache, tuple) and isinstance(cache[0], LocalAttentionCache):
-        cache[0].seq_start = -1
+        cache[0].seq_start = seq_start - 1
     elif isinstance(cache, tuple) and isinstance(cache[1], LocalAttentionCache):
-        cache[1].seq_start = -1
+        cache[1].seq_start = seq_start - 1
     elif isinstance(cache, LocalAttentionCache):
-        cache.seq_start = -1
+        cache.seq_start = seq_start - 1
 
     torch.cuda.synchronize()
     start_time = time.time()
 
-    for i in range(seq_len):
-        cache.set_seq(i)
-        task.step(inps, seq_start=i, cache=cache)
+    for i in range(seq_start, seq_len):
+        if isinstance(cache, tuple):
+            cache[0].set_seq(i)
+            cache[1].set_seq(i)
+        else:
+            cache.set_seq(i)
+        task.step(cur_inp, seq_start=i, cache=cache)
     torch.cuda.synchronize()
     end_time = time.time()
     total_time = end_time - start_time
@@ -103,22 +108,39 @@ def bench_gen(inps, seq_len, config, task: LMTask):
 
 @torch.no_grad()
 @torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16)
-def check_mx_bs(task: LMTask, config, seq_end):
+def check_mx_bs(task: LMTask, config, seq_start):
+
     for batch_size in range(256, 512, 16):
         torch._dynamo.reset()
         try:
             config.data.batch_size = batch_size
             cache = gen_util.get_cache(config)
-            cur_inp = torch.ones(batch_size, seq_end, dtype=torch.long).cuda()
-            out = task(input_ids=cur_inp, seq_start=0, cache=cache, seq_end=seq_end)[:, seq_end - 1: seq_end]
-            out = torch.argmax(out, dim=-1)
-            print(out.shape)
+            if isinstance(cache, tuple):
+                cache[0].reset_cache()
+                cache[1].reset_cache()
+            else:
+                cache.reset_cache()
+            cur_inp = torch.ones(batch_size, 1, dtype=torch.long).cuda()
+
+            if isinstance(cache, tuple) and isinstance(cache[0], LocalAttentionCache):
+                cache[0].seq_start = seq_start - 1
+            elif isinstance(cache, tuple) and isinstance(cache[1], LocalAttentionCache):
+                cache[1].seq_start = seq_start - 1
+            elif isinstance(cache, LocalAttentionCache):
+                cache.seq_start = seq_start - 1
+            if isinstance(cache, tuple):
+                cache[0].set_seq(seq_start)
+                cache[1].set_seq(seq_start)
+            else:
+                cache.set_seq(seq_start)
+            task.step(input_ids=cur_inp, seq_start=seq_start, cache=cache)
             del cache
             torch.cuda.empty_cache()
         except RuntimeError as e:
             torch.cuda.empty_cache()
             print("the batch size is {}".format(batch_size - 16))
             raise e
+
 
 @hydra.main(
     version_base=None,
@@ -138,10 +160,11 @@ def main(config):
     task = task.to("cuda").to(torch.bfloat16)
     torch._dynamo.reset()
     task = torch.compile(task)
-    check_mx_bs(task, config, 2048)
-    # gen_ms = bench_gen(inputs[:, 0:1], config.data.seq_len, config, task)
+    seq_start = 3072
+    check_mx_bs(task, config, seq_start)
+    gen_ms = bench_gen(config.data.seq_len, batch_size=256, config=config, task=task, seq_start=seq_start)
     # print("the context is {:.2f}ms, and the gen is {:.2f}s".format(context_ms, gen_ms))
-    # print("the gen is {:.2f}s".format(gen_ms))
+    print("the gen is {:.2f}s".format(gen_ms))
 
 
 if __name__ == "__main__":

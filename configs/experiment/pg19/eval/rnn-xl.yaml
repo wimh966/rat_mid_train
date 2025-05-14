@@ -33,6 +33,8 @@ optim:
 wandb:
   job_type: pg19_val_pretrain
 
+wandb_use: false
+
 model:
   backbone:
     num_layers: 24
