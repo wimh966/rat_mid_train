@@ -106,7 +106,7 @@ def generate_greedy_search(
     if enc is None:
         enc = LlamaTokenizer.from_pretrained("huggyllama/llama-7b", cache_dir=cache_dir)
     if max_new_tokens == -1:
-        max_new_tokens = max_new_tokens_dict.get(config.data._name_)
+        max_new_tokens = max_new_tokens_dict.get(config.data._name_, 128)
     generated = []
     generated.append(input_ids.item())
     for step in range(seq_start, seq_start + max_new_tokens):

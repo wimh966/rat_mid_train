@@ -64,7 +64,7 @@ class LMTrainer(trainer.Trainer):
         cache = gen_util.get_cache(self.config)
         # generate sample one by one
         with open(os.path.join(self.save_dir, f"{self.config.data._name_}_rank{self.gpu_id}.jsonl"), "w", encoding="utf-8") as f:
-            test_data_path = os.path.join(os.path.dirname(self.config.data.val.tokenized_input_path), f"llama-test-{self.config.data.seq_len}-inputs.bin")
+            test_data_path = os.path.join(os.path.dirname(self.config.data.val.tokenized_input_path), f"llama-validation-{self.config.data.seq_len}-inputs.bin")
             test_data = np.memmap(test_data_path, mode="r", dtype=np.int16)
             nsamples = len(test_data) // self.config.data.seq_len
             nsamples_per_gpu = nsamples // self.ngpus
@@ -96,12 +96,12 @@ class LMTrainer(trainer.Trainer):
         dist.barrier()
         if self.gpu_id == 0:
             # merge results
-            answer_path = os.path.join(os.path.dirname(self.config.data.train.tokenized_input_path), "test.jsonl")
+            answer_path = os.path.join(os.path.dirname(self.config.data.val.tokenized_input_path), "test.jsonl")
             answer_list = []
             with open(answer_path, "r", encoding="utf-8") as f_ans:
                 for line in f_ans:
                     ans_item = json.loads(line)
-                    answer_list.append(ans_item.get("answer", None))  # or .get("answers")
+                    answer_list.append(ans_item.get("outputs", None))  # or .get("answers")
 
             output_path = os.path.join(self.save_dir, f"{self.config.data._name_}.jsonl")
             with open(output_path, "w", encoding="utf-8") as fout:
@@ -111,7 +111,7 @@ class LMTrainer(trainer.Trainer):
                     with open(file_path, "r", encoding="utf-8") as fin:
                         for line in fin:
                             item = json.loads(line)
-                            item["answers"] = answer_list[index]
+                            item["outputs"] = answer_list[index]
                             json.dump(item, fout, ensure_ascii=False)
                             fout.write("\n")
                             index += 1

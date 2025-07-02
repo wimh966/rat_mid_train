@@ -1,8 +1,9 @@
 # @package _global_
 defaults:
-  - /data: fineweb_edu_long/llama
-  - /model/backbone: sequence
-  - /model/backbone/layer@model.backbone.seq_cell: attention
+  - /data: needle/llama
+  - /model/backbone: sequence_interleave
+  - /model/backbone/layer@model.backbone.seq_cell: local_attention
+  - /model/backbone/layer@model.backbone.seq_cell1: attention
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
   - /model/head: lm
   - /model/embedding: lm
@@ -12,26 +13,28 @@ defaults:
   - /optim/optimizer: adamw
   - _self_
 
+
 data:
-  global_batch_size: 128
-  seq_len: 16384
-  batch_size: 2
+  global_batch_size: 32
+  seq_len: 4096
+  batch_size: 1
   train:
-    limit_tokens: 0
+    limit_tokens: -1
   val:
     limit_tokens: -1
 
 optim:
   optimizer:
     lr: 1.0e-5
-    weight_decay: 0.1
+    weight_decay: 0.01
     betas: [0.9,0.95]
   lr_scheduler:
-    warmup_iter: 0.05
+    warmup_iter: 0.05 # keep the same with the pre-training
     eta_min: 1.0e-6
 
+
 wandb:
-  job_type: pg19_val_pretrain
+  job_type: needle_train
 
 model:
   backbone:
@@ -40,10 +43,14 @@ model:
     dropout: 0.0
     bias: false
     ln: rmsnorm
+    interleave_step: 2
     init:
       _name_: fixed
       initializer_range: 0.02
     seq_cell:
+      d_head: 128
+      window_size: 1024
+    seq_cell1:
       d_head: 128
 task:
   ignore_index: -100
@@ -52,12 +59,10 @@ trainer:
   global_batch_size: ${data.global_batch_size}
   gradient_clipping: 1.0
   max_epoch: 1
-  load_checkpoint: false
-  save_checkpoint: false
-  save_interval: 0.2
+  load_checkpoint: true
+  save_checkpoint: true
+  save_interval: 1.0
   log_interval: 20
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/attention.pth
-
-wandb_use: false
+  pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/attention_localattention_l2.pth

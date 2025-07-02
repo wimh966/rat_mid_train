@@ -1,7 +1,6 @@
 from argparse import ArgumentParser
 import os
 import copy
-from attr import s
 import numpy as np
 from tqdm import tqdm
 from transformers import LlamaTokenizer

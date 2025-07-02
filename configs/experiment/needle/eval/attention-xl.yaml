@@ -1,6 +1,6 @@
 # @package _global_
 defaults:
-  - /data: long_sft/llama
+  - /data: needle/llama
   - /model/backbone: sequence
   - /model/backbone/layer@model.backbone.seq_cell: attention
   - /model/backbone/layer@model.backbone.hidden_cell: ffn
@@ -13,22 +13,26 @@ defaults:
   - _self_
 
 data:
-  global_batch_size: 512
+  global_batch_size: 32
   seq_len: 4096
+  batch_size: 1
   train:
+    limit_tokens: 0
+  val:
     limit_tokens: -1
 
 optim:
   optimizer:
-    lr: 2.0e-6
-    weight_decay: 0.1
+    lr: 1.0e-5
+    weight_decay: 0.01
     betas: [0.9,0.95]
   lr_scheduler:
     warmup_iter: 0.05 # keep the same with the pre-training
-    eta_min: 2.0e-7
+    eta_min: 1.0e-6
 
 wandb:
-  job_type: long_sft
+  job_type: needle_eval
+
 
 model:
   backbone:
@@ -42,18 +46,18 @@ model:
       initializer_range: 0.02
     seq_cell:
       d_head: 128
-
 task:
   ignore_index: -100
 
 trainer:
   global_batch_size: ${data.global_batch_size}
   gradient_clipping: 1.0
-  max_epoch: 4
+  max_epoch: 1
   load_checkpoint: true
   save_checkpoint: true
-  save_interval: 0.2
+  save_interval: 1.0
   log_interval: 20
   eval_when_log: false
   dtype: bfloat16
   pretrained_path: /home/xwei/fake_path/sequence_model/pretrain_1B_100BT_fineweb/attention.pth
+  # pretrained_path: /home/xwei/fake_path/sequence_model/exp/ckpt/needle_train/niah_single_14096-lm-lmposrope10000-sequenced2048l24-attention-ffn-lm/1e-05_32_1/249.pth
