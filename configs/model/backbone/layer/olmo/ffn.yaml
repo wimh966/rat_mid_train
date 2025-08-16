@@ -1,0 +1,7 @@
+_name_: olmo_ffn
+d_model: ${model.backbone.d_model}
+ln: ${model.backbone.ln}
+init: ${model.backbone.init}
+d_ffn: ${eval:"4 * ${.d_model}"}
+act_fn: silu
+bias: ${model.backbone.bias}

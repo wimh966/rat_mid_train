@@ -1,15 +1,26 @@
+import os
+cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/lcc"
+os.environ["HF_HOME"] = "/claire-rcp-scratch/shared/xwei/huggingface" # set this before importing transformer 
+# np.uint16 is not enough for big vocab size
 from datasets import load_dataset, concatenate_datasets
 import os
 from transformers import AutoTokenizer
 from argparse import ArgumentParser
 import numpy as np
 from tqdm import tqdm
-cache_dir = "/claire-rcp-scratch/shared/xwei/dataset/lcc"
 
 
 def tokenize(tokenizer, num_proc, dataset):
     if tokenizer == "phi":
         enc = AutoTokenizer.from_pretrained("microsoft/phi-2")
+        eos_tokens = [enc.eos_token_id]
+        def tokenize_process(example):
+            ids = enc(example["text"], truncation=False, padding=False, add_special_tokens=False)["input_ids"]
+            ids = ids + eos_tokens
+            out = {'ids': ids, 'len': len(ids)}
+            return out
+    elif tokenizer == "olmo":
+        enc = AutoTokenizer.from_pretrained("allenai/OLMo-2-0425-1B")
         eos_tokens = [enc.eos_token_id]
         def tokenize_process(example):
             ids = enc(example["text"], truncation=False, padding=False, add_special_tokens=False)["input_ids"]
@@ -34,7 +45,7 @@ def tokenize(tokenizer, num_proc, dataset):
 
 def save_to_npmemmap(dset, path):
     filename = os.path.join(cache_dir, f"{path}.bin")
-    dtype = np.uint16  # (can do since enc.max_token_value == 32000 is < 2**16)
+    dtype = np.uint32  # needs to use a big value here
     arr_len = np.sum(dset['len'], dtype=np.uint64)
     print("number of tokens is {}".format(arr_len))
     arr = np.memmap(filename, dtype=dtype, mode="w+", shape=(arr_len,))
@@ -79,8 +90,8 @@ def main(args):
     new_dataset = concatenate_datasets(new_dataset)
     new_dataset = new_dataset.shuffle(seed=42)
     new_dataset = new_dataset.train_test_split(test_size=0.1, seed=1234)
-    save_to_npmemmap(new_dataset['train'], "phi_train")
-    save_to_npmemmap(new_dataset['test'], "phi_test")
+    save_to_npmemmap(new_dataset['train'], f"{args.tokenizer}_train")
+    save_to_npmemmap(new_dataset['test'], f"{args.tokenizer}_test")
 
 
 if __name__ == "__main__":
