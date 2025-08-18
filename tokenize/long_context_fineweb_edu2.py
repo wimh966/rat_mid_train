@@ -4,6 +4,7 @@ import numpy as np
 from datasets import Dataset
 from datasets import load_from_disk, concatenate_datasets
 from argparse import ArgumentParser
+from transformers import AutoTokenizer
 from tqdm import tqdm
 from transformers import LlamaTokenizer
 
@@ -33,8 +34,17 @@ def tokenize(tokenizer, num_proc, dataset) -> Dataset:
             ids = ids + eos_tokens
             out = {'ids': ids, 'len': len(ids)}
             return out
+    elif tokenizer == "olmo":
+        enc = AutoTokenizer.from_pretrained("allenai/OLMo-2-0425-1B")
+        eos_tokens = [enc.eos_token_id]
+        def tokenize_process(example):
+            ids = enc(example["text"], truncation=False, padding=False, add_special_tokens=False)["input_ids"]
+            ids = ids + eos_tokens
+            out = {'ids': ids, 'len': len(ids)}
+            return out
     else:
         raise NotImplementedError
+
  
     tokenized = dataset.map(
         tokenize_process,
@@ -45,9 +55,12 @@ def tokenize(tokenizer, num_proc, dataset) -> Dataset:
     return tokenized
 
 
-def save_to_npmemmap(dset, path):
+def save_to_npmemmap(dset, path, tokenizer):
     filename = os.path.join(cache_dir, f"{path}.bin")
-    dtype = np.uint16  # (can do since enc.max_token_value == 32000 is < 2**16)
+    if tokenizer in ["olmo"]:
+        dtype = np.uint32
+    else:
+        dtype = np.uint16
     arr_len = np.sum(dset['len'], dtype=np.uint64)
     arr = np.memmap(filename, dtype=dtype, mode="w+", shape=(arr_len,))
     total_batches = 1024
@@ -74,7 +87,7 @@ def main(args):
         del chunk
     new_dataset = concatenate_datasets(new_dataset)
     new_dataset = new_dataset.shuffle(seed=42)
-    save_to_npmemmap(new_dataset, "llama_44")
+    save_to_npmemmap(new_dataset, f"{args.tokenizer}_44", args.tokenizer)
 
 
 def parse_args():
