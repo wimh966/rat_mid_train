@@ -19,8 +19,6 @@ def convert_from_sequence_models(task: LMTask, pretrained_path):
 def convert_from_olmo(task: LMTask, pretrained_path):        
     ckpt = torch.load(pretrained_path, map_location="cuda")
     new_state_dict = task.state_dict()
-    print(len(list(new_state_dict.keys())))
-    print(len(list(ckpt.keys())))
     d_model = task.backbone.d_model
     d_ffn = task.backbone.layers[0].hidden_layer.d_ffn
     def convert_weight_bias(key1, key2, st=0, ed=-1): # [st, ed]
