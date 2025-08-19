@@ -50,6 +50,8 @@ model:
       base: 500000 # 2000000 
 task:
   ignore_index: -100
+  tie_embedding: false
+
 
 trainer:
   global_batch_size: ${data.global_batch_size}
