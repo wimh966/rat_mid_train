@@ -17,7 +17,7 @@ class OlmoRAT(Base):
         self,
         d_model,
         num_head=8,
-        bias=True,
+        bias=False,
         chunk_size=64,
         fgate_dim=160,
         init=None,
@@ -87,7 +87,7 @@ class OlmoRAT(Base):
             cache.cache[self.layer_id][3][cache.bs_start: cache.bs_start + bs].copy_(intra_x[:, shift - 1: shift])
 
         q = self.q_norm(q).to(x.dtype)
-        intra_k = self.k_norm(k).to(x.dtype)
+        intra_k = self.k_norm(intra_k).to(x.dtype)
         q = q.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         intra_x = intra_x.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         intra_k = intra_k.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
@@ -107,7 +107,35 @@ class OlmoRAT(Base):
         return final_out
 
     def step(self, hidden_states, cache: RATCache=None, **kwargs): # (b, 1, d)
-        raise NotImplementedError
+        shortcut = hidden_states
+        bs, seq_len, _ = hidden_states.shape
+        kcache, vcache = cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs], cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs]
+        lastkcache, lastvcache = cache.cache[self.layer_id][2][cache.bs_start: cache.bs_start + bs], cache.cache[self.layer_id][3][cache.bs_start: cache.bs_start + bs]
+        x, q, k, g = self.prepare_input(hidden_states)
+
+        if cache.seq_start % self.chunk_size == 0:
+            new_k = ((1.0 - g) * k).to(torch.bfloat16)
+            new_x = ((1.0 - g) * x).to(torch.bfloat16)
+        else:
+            new_k = (g * lastkcache + (1.0 - g) * k).to(torch.bfloat16)
+            new_x = (g * lastvcache + (1.0 - g) * x).to(torch.bfloat16)
+        lastkcache.copy_(new_k)
+        lastvcache.copy_(new_x)
+        q = self.q_norm(q).to(x.dtype)
+        new_k = self.k_norm(new_k).to(x.dtype)
+        q, new_k, new_x = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (q, new_k, new_x))
+        q, new_k = self.apply_rope(q, new_k, **kwargs)
+        kcache[:, :, cache.chunk_start: cache.chunk_start + 1].copy_(new_k)
+        vcache[:, :, cache.chunk_start: cache.chunk_start + 1].copy_(new_x)
+        if cache.chunk_start == 0:
+            attn_out = new_x
+        else:
+            attn_out = F.scaled_dot_product_attention(q,
+                                                      kcache[:, :, :cache.chunk_start + 1],
+                                                      vcache[:, :, :cache.chunk_start + 1],
+                                                      is_causal=False).transpose(1, 2).reshape(bs, seq_len, self.d_model)
+        final_out = self.output_norm(self.out_proj(attn_out)) + shortcut
+        return final_out
 
     def nflops(self, bs, seq_len):
         pass

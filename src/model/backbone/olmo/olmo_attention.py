@@ -62,7 +62,7 @@ class OlmoAttention(Base):
         x = x.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         q = q.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         k = k.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
-
+        q, k = self.apply_rope(q, k, **kwargs)
         if cache is not None: # (b a l p)
             cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs, :, cache.seq_start: cache.seq_start + seq_len].copy_(k)
             cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs, :, cache.seq_start: cache.seq_start + seq_len].copy_(x)
@@ -71,7 +71,23 @@ class OlmoAttention(Base):
         return final_out
 
     def step(self, hidden_states, cache: AttentionCache=None, **kwargs): # hidden_states: (b 1 p)
-        raise NotImplementedError
+        shortcut = hidden_states
+        bs, seq_len, _ = hidden_states.shape # (b l p)
+        x, q, k = self.prepare_input(hidden_states)
+        q = self.q_norm(q).to(x.dtype)
+        k = self.k_norm(k).to(x.dtype)
+        x, q, k = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (x, q, k))
+        q, k = self.apply_rope(q, k, **kwargs)
+        kcache, vcache = cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs], cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs]
+        kcache[:, :, cache.seq_start: cache.seq_start + seq_len].copy_(k)
+        vcache[:, :, cache.seq_start: cache.seq_start + seq_len].copy_(x)
+        attn_out = F.scaled_dot_product_attention(q,
+                                                  kcache[:, :, :cache.seq_start + seq_len],
+                                                  vcache[:, :, :cache.seq_start + seq_len],
+                                                  is_causal=False).transpose(1, 2).reshape(bs, seq_len, self.d_model)
+        final_out = self.output_norm(self.out_proj(attn_out)) + shortcut
+        return final_out
+
 
     def nflops(self, bs, seq_len):
         pass
