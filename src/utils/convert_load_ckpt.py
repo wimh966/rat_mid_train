@@ -53,7 +53,7 @@ def convert(task, pretrained_path):
     torch.serialization.add_safe_globals([EasyDict])
     if not isinstance(task, LMTask):
         raise NotImplementedError
-    if "olmo" in pretrained_path:
+    if "olmo_pretrain" in pretrained_path:
         convert_from_olmo(task, pretrained_path)
     elif "sequence_model" in pretrained_path:
         convert_from_sequence_models(task, pretrained_path)

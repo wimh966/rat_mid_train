@@ -39,6 +39,9 @@
 		},
 		{
 			"path": "../../../rat_neurips25"
+		},
+		{
+			"path": "../../sequence_model_parallel"
 		}
 	],
 	"settings": {

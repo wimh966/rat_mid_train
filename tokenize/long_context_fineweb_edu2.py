@@ -79,15 +79,20 @@ def save_to_npmemmap(dset, path, tokenizer):
 def main(args):
     print(args.num_proc)
     new_dataset = []
+    st = 0
+    ed = 20
+    cnt = 0
     for file in files:
         chunk = load_from_disk(os.path.join(cache_dir, file))["train"]
         print("begin to tokenize!")
         new_chunk = tokenize(args.tokenizer, args.num_proc, chunk).filter(lambda example: example["len"] >= args.max_length)
-        new_dataset.append(new_chunk)
+        if cnt >= st and cnt < ed:
+            new_dataset.append(new_chunk)
         del chunk
+        cnt += 1
     new_dataset = concatenate_datasets(new_dataset)
     new_dataset = new_dataset.shuffle(seed=42)
-    save_to_npmemmap(new_dataset, f"{args.tokenizer}_44", args.tokenizer)
+    save_to_npmemmap(new_dataset, f"{args.tokenizer}_{st}_{ed}", args.tokenizer)
 
 
 def parse_args():

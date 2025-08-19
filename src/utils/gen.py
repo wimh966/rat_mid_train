@@ -27,8 +27,10 @@ def get_cache(config):
 
     cache_factory = {
         "attention": get_attention_cache,
+        "olmo_attention": get_attention_cache,
         "rnn": get_rnn_cache,
         "rat": get_rat_cache,
+        "olmo_rat": get_rat_cache,
         "local_attention": get_local_attention_cache,
     }
     if "interleave" in config.model.backbone._name_:
