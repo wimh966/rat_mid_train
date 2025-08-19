@@ -45,6 +45,9 @@ class OlmoRAT(Base):
         self.down_proj = nn.Linear(d_model, fgate_dim, bias=False, **factory_kwargs)
         self.up_proj = nn.Linear(fgate_dim, d_model, bias=False, **factory_kwargs)
         self.gate_bias = nn.Parameter(torch.empty(self.d_model, **factory_kwargs))
+        self.down_proj.weight._lr_mult = 10.0
+        self.up_proj.weight._lr_mult = 10.0
+        self.gate_bias._lr_mult = 10.0
         self.out_proj = nn.Linear(self.d_model, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
 

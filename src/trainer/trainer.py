@@ -139,9 +139,19 @@ class Trainer:
         self.task = self.task.to(self.device).to(torch.float32)
 
     def build_optimizers(self,):
-        # Normal parameters
-        all_params = list(self.task.parameters())
-        self.optimizer = util_config.instantiate(optimizer_registry, self.config.optim.optimizer, all_params)
+        param_lr_dict = {1: []}
+        for p in self.task.parameters():
+            if hasattr(p, "_lr_mult") and p._lr_mult not in param_lr_dict:
+                param_lr_dict[p._lr_mult] = [p]
+            elif hasattr(p, "_lr_mult") and p._lr_mult in param_lr_dict:
+                param_lr_dict[p._lr_mult].append(p)
+            else:
+                param_lr_dict[1].append(p)
+        param_groups = []
+        for k, v in param_lr_dict.items():
+            param_groups.append({"params": v, "lr": self.config.optim.optimizer.lr * k})
+
+        self.optimizer = util_config.instantiate(optimizer_registry, self.config.optim.optimizer, param_groups)
         if self.config.optim.lr_scheduler._name_ in ["cosine", "constant"]:
             self.config.optim.lr_scheduler.T_max = self.max_step
 
