@@ -13,7 +13,7 @@ defaults:
   - _self_
 
 data: # val: pg19 temp, and no mixing now
-  global_batch_size: 32
+  global_batch_size: 128
   seq_len: 16384
   batch_size: 1
   train:
