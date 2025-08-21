@@ -86,7 +86,7 @@ if __name__ == "__main__":
     bs_list = [64, 32, 16, 8, 4, 2, 1]
     for i in range(7):
         print("seq: {}, bs: {}".format(seq_list[i], bs_list[i]))
-        model = RAT(bs_list[i], seq_list[i], 16, config)
+        model = RAT(bs_list[i], seq_list[i], 4, config)
         train_ms = model.bench_train()
         context_ms = model.bench_context()
         gen_ms = model.bench_gen()
@@ -95,7 +95,7 @@ if __name__ == "__main__":
     for seq in seq_list:
         result = []
         for bs in bs_gen_list:
-            model = RAT(bs, seq, 16, config)
+            model = RAT(bs, seq, 4, config)
             try:
                 gen_ms = model.bench_gen()
                 result.append(str(round(gen_ms, 2)))

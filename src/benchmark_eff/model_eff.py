@@ -118,7 +118,7 @@ def bench_gen(seq_len, batch_size, config, task: LMTask, seq_start: int):
 @torch.amp.autocast("cuda", enabled=True, dtype=torch.bfloat16)
 def check_mx_bs(task: LMTask, config, seq_start):
 
-    for batch_size in range(400000, 500000, 16):
+    for batch_size in range(256, 512, 16):
         torch._dynamo.reset()
         try:
             config.data.batch_size = batch_size
@@ -171,7 +171,7 @@ def main(config):
     seq_start = 3072
     # check_mx_bs(task, config, seq_start)
     torch.cuda.empty_cache()
-    gen_ms = bench_gen(config.data.seq_len, batch_size=736, config=config, task=task, seq_start=seq_start)
+    gen_ms = bench_gen(config.data.seq_len, batch_size=464, config=config, task=task, seq_start=seq_start)
     # print("the context is {:.2f}ms, and the gen is {:.2f}s".format(context_ms, gen_ms))
     print("the gen is {:.2f}s".format(gen_ms))
 
