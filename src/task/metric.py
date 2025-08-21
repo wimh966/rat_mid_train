@@ -23,7 +23,7 @@ class Accuracy(MulticlassAccuracy):
 
 # metric_registry.register("cross_entropy", nn.CrossEntropyLoss)
 @metric_registry.register("cross_entropy")
-class CrossEntropyLoss:
+class CrossEntropyLoss(nn.Module):
     def __init__(self, ignore_index=-100, reduction="mean", compute_z_loss=False, z_loss_multiplier=1.0e-5):
         super().__init__()
         self.ignore_index = ignore_index
