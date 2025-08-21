@@ -33,8 +33,8 @@ class LMTrainer(trainer.Trainer):
     def forward(self, input_ids, labels):
         with torch.amp.autocast("cuda", enabled=True, dtype=self.train_dtype):
             preds = self.task_wrapper(input_ids=input_ids, seq_start=0, cache=None).to(torch.float32)
-        loss = self.task.get_loss(preds, labels)
-        return loss, preds
+        loss, z_loss = self.task.get_loss(preds, labels)
+        return loss, z_loss, preds
 
     @torch.no_grad()
     def validate(self):
@@ -45,7 +45,7 @@ class LMTrainer(trainer.Trainer):
         for i, (inputs, labels, *extra_args) in enumerate(self.val_loader):
             inputs = inputs.to("cuda", non_blocking=True)
             labels = labels.to("cuda", non_blocking=True)
-            loss, preds = self.forward(inputs, labels)
+            loss, _, preds = self.forward(inputs, labels)
             cnt = (labels != self.config.task.ignore_index).sum().item()
             ddp_loss += loss * cnt
             ddp_samples += cnt

@@ -247,6 +247,7 @@ class Trainer:
             torch.cuda.synchronize()
             t0 = time.time()
             train_loss = 0.0
+            train_z_loss = 0.0
             for micro_step in range(self.gradient_accumulation_steps):
                 try:
                     inputs, labels, *extra_args = next(trainloader_iter)
@@ -257,9 +258,13 @@ class Trainer:
                 with ctx_fn():
                     inputs = inputs.to("cuda", non_blocking=True)
                     labels = labels.to("cuda", non_blocking=True)
-                    loss, _ = self.forward(inputs, labels)
+                    loss, z_loss, _ = self.forward(inputs, labels)
                     loss = loss / self.gradient_accumulation_steps
                     train_loss = train_loss + loss.item()
+                    if z_loss is not None:
+                        z_loss = z_loss / self.gradient_accumulation_steps
+                        train_z_loss = train_z_loss + z_loss.item()
+                        loss = loss + z_loss
                     loss.backward()
             # finish the step
             if self.gradient_clipping is not False:
@@ -284,6 +289,10 @@ class Trainer:
                     "fwd+bwd": (t2 - t0),
                     }
                 )
+                if train_z_loss is not None:
+                    train_z_loss = torch.tensor(train_z_loss, device="cuda")
+                    dist.all_reduce(train_z_loss, op=dist.ReduceOp.SUM)
+                    self.logging_metrics.update({"train_z_loss": round(train_z_loss.item() / self.ngpus, 4)})
                 if self.gpu_id in [-1, 0]:
                     self.wandblog.record(self.logging_metrics) if self.config.wandb_use else print(self.logging_metrics)
                 self.task_wrapper.train()
