@@ -8,19 +8,6 @@ from torchmetrics.text import Perplexity
 from ..utils.registry import metric_registry
 
 
-@metric_registry.register("acc")
-class Accuracy(MulticlassAccuracy):
-    """Subclass of `torchmetrics.classification.MulticlassAccuracy` that flattens inputs."""
-    def __init__(self, **kwargs):
-        super().__init__(**kwargs)
-
-    def update(self, preds: torch.Tensor, target: torch.Tensor) -> None:
-        preds_flat = preds.view(-1, preds.size(-1))
-        preds_flat = preds_flat.argmax(axis=-1)
-        target = target.view(-1)
-        super().update(preds=preds_flat, target=target)
-
-
 # metric_registry.register("cross_entropy", nn.CrossEntropyLoss)
 @metric_registry.register("cross_entropy")
 class CrossEntropyLoss(nn.Module):
@@ -32,6 +19,8 @@ class CrossEntropyLoss(nn.Module):
         assert reduction == "mean"
 
     def forward(self, preds: torch.Tensor, target: torch.Tensor) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        preds = preds.view(-1, preds.shape[-1])
+        target = target.view(-1)
         loss = F.cross_entropy(preds, target, ignore_index=self.ignore_index)
         if not self.compute_z_loss:
             return loss, None
@@ -44,3 +33,4 @@ class CrossEntropyLoss(nn.Module):
 
 
 metric_registry.register("ppl", Perplexity) # ignore_index
+metric_registry.register("mse", torch.nn.MSELoss)

@@ -1,0 +1,8 @@
+_name_: lm
+tie_embedding: true
+ignore_index: -100
+loss:
+  _name_: mse
+metric:
+  _name_: ppl
+  ignore_index: ${..ignore_index}

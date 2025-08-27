@@ -94,8 +94,6 @@ class LMTask(BaseTask):
 
     @torch.compile
     def get_loss(self, preds, labels):
-        preds = preds.view(-1, preds.shape[-1])
-        labels = labels.view(-1)
         return self.loss(preds, labels)
 
     def get_fsdp_plicy(self,): # for fsdp1

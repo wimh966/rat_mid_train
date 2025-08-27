@@ -1,0 +1,27 @@
+_name_: dolmino_olmo # for pre-training
+seq_len: 4096
+ignore_input_index: 100257
+num_bytes: 4
+vocab_size: 100352
+batch_size: 2
+global_batch_size: 512
+train:
+  _name_: lm_ordered
+  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/dolmino/olmo_train.bin"
+  batch_size: ${..batch_size}
+  global_batch_size: ${..global_batch_size}
+  seq_len: ${..seq_len}
+  num_bytes: ${..num_bytes}
+  vocab_size: ${..vocab_size}
+  limit_tokens: ${eval:"50*10**9"}
+  ignore_input_index: ${..ignore_input_index}
+val:
+  _name_: lm_ordered
+  tokenized_file_path: "/claire-rcp-scratch/shared/xwei/dataset/dolmino/olmo_train.bin"
+  batch_size: ${..batch_size}
+  global_batch_size: ${..global_batch_size}
+  seq_len: ${..seq_len}
+  num_bytes: ${..num_bytes}
+  vocab_size: ${..vocab_size}
+  ignore_input_index: ${..ignore_input_index}
+  limit_tokens: ${eval:"512000*1024"}  # 0.5B tokens
