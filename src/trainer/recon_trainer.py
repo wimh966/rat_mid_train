@@ -213,7 +213,7 @@ class ReconTrainer:
         if not self.is_save_checkpoint:
             return
         if self.gpu_id in [-1, 0]:
-            ckpt_path = os.path.join(self.save_dir, f"{self.max_step}.pth")
+            ckpt_path = os.path.join(self.save_dir, f"{self.max_step}_{self.config.trainer.recon_hidden}.pth")
             ckpt = {
                 "task": self.task.state_dict(),
                 "config": self.config,
@@ -261,16 +261,21 @@ class ReconTrainer:
             assert isinstance(block.seq_layer, OlmoRAT)
             self.task_layer = block.seq_layer
             self.orig_task_layer = self.orig_task.backbone.layers[i].seq_layer
-            self.task_layer_wrapper = torch.nn.parallel.DistributedDataParallel(
-                    self.task_layer, device_ids=[self.local_rank], output_device=self.local_rank,
-                    find_unused_parameters=False) 
-            self.build_dataloader()
-            self.build_optimizers()
-            print("Reconstruction on layer {} and module {}".format(i, self.task_layer_wrapper))
+            print("Reconstruction on layer {} and module {}".format(i, self.task_layer))
             self.layer_recon()
+            if self.config.trainer.recon_hidden:
+                self.task_layer = block.hidden_layer
+                self.orig_task_layer = self.orig_task.backbone.layers[i].hidden_layer
+                print("Reconstruction on layer {} and module {}".format(i, self.task_layer))
+                self.layer_recon()
         self.save_checkpoint()
 
     def layer_recon(self, ):
+        self.task_layer_wrapper = torch.nn.parallel.DistributedDataParallel(
+                self.task_layer, device_ids=[self.local_rank], output_device=self.local_rank,
+                find_unused_parameters=False) 
+        self.build_dataloader()
+        self.build_optimizers()
         train_iterator = tqdm(range(0, self.max_step), desc="Steps", disable=self.gpu_id not in [-1, 0])
         trainloader_iter = iter(self.train_loader)
         for i in train_iterator:

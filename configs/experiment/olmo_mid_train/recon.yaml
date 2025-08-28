@@ -91,3 +91,4 @@ trainer:
   eval_when_log: false
   dtype: bfloat16
   pretrained_path: /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth
+  recon_hidden: true

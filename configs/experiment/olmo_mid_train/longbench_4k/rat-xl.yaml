@@ -30,7 +30,7 @@ optim:
     eta_min: 1.0e-6
 
 wandb:
-  job_type: olmo_mid_train_zloss
+  job_type: olmo_mid_train_recon
 
 model:
   backbone:
@@ -66,4 +66,7 @@ trainer:
   log_interval: 20
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /home/xwei/fake_path/sequence_model/olmo_mid_train/dolmino/ratl${..model.backbone.seq_cell.chunk_size}_zloss.pth
+  pretrained_path: /home/xwei/fake_path/sequence_model/exp/ckpt/olmo_mid_train_recon/dolmino_olmo4096-lm-lmposinterrope500000-sequenced2048l16-olmo_ratl4-olmo_ffn-lm/0x001_128_1/381_True.pth
+  # /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth
+  # /home/xwei/fake_path/sequence_model/exp/ckpt/olmo_mid_train_recon/dolmino_olmo4096-lm-lmposinterrope500000-sequenced2048l16-olmo_ratl4-olmo_ffn-lm/0x001_128_1/381.pth
+  # /home/xwei/fake_path/sequence_model/olmo_mid_train/dolmino/ratl${..model.backbone.seq_cell.chunk_size}_zloss.pth
