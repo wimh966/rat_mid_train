@@ -1,6 +1,6 @@
 # @package _global_
 defaults:
-  - /data: dolmino_mix/olmo_50B
+  - /data: dolmino_mix/olmo_50B_runai
   - /model/backbone: sequence
   - /model/backbone/layer/olmo@model.backbone.seq_cell: rat
   - /model/backbone/layer/olmo@model.backbone.hidden_cell: ffn
@@ -30,7 +30,7 @@ optim:
     eta_min: 1.0e-6
 
 wandb:
-  job_type: olmo_mid_train_zloss
+  job_type: olmo_mid_train_stage2
 
 model:
   backbone:
@@ -53,7 +53,7 @@ task:
   ignore_index: -100
   tie_embedding: false
   loss:
-    compute_z_loss: true
+    compute_z_loss: false
 
 
 trainer:
@@ -63,7 +63,8 @@ trainer:
   load_checkpoint: true
   save_checkpoint: true
   save_interval: 0.2
-  log_interval: 20
+  log_interval: 50
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth
+  pretrained_path: /home/xwei/fake_path/sequence_model/olmo_mid_train/dolmino/381_stage1.pth
+  # /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth
