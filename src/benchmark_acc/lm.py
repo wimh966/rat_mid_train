@@ -39,16 +39,16 @@ def main(config):
     dist.barrier()
     print("Finish Training!")
     print("Begin to validate!")
-    loss, val_metric = trainer.validate()
-    final_val_results = {}
-    final_val_results["result_loss"] = round(loss, 4)
-    final_val_results[f"result_metric"] = val_metric
+    # loss, val_metric = trainer.validate()
+    # final_val_results = {}
+    # final_val_results["result_loss"] = round(loss, 4)
+    # final_val_results[f"result_metric"] = val_metric
 
     if gpu_id in [-1, 0] and config.wandb_use:
-        wandb.log(final_val_results)
+        # wandb.log(final_val_results)
         wandb.finish()
 
-    print("validation loss is {:.4f} and metric is {}".format(loss, val_metric))
+    # print("validation loss is {:.4f} and metric is {}".format(loss, val_metric))
 
 
 if __name__ == "__main__":

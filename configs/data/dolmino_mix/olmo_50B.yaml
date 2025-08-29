@@ -6,7 +6,7 @@ vocab_size: 100352
 batch_size: 2
 global_batch_size: 512
 train:
-  _name_: lm_ordered
+  _name_: lm_random
   tokenized_file_path: "/capstor/store/cscs/swissai/infra01/users/xwei/datasets/dolmino_mix_50B/olmo_train.bin"
   batch_size: ${..batch_size}
   global_batch_size: ${..global_batch_size}
