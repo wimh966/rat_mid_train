@@ -1,3 +1,4 @@
+import math
 import torch
 import torch.nn as nn
 from einops import repeat, rearrange
@@ -29,3 +30,21 @@ def segsum(x: torch.Tensor, y: torch.Tensor=None):  # produce sum in the manner 
     mask = torch.tril(torch.ones(T, T, dtype=torch.bool, device=x.device), diagonal=0)
     x_segsum = x_segsum.masked_fill(~mask, -torch.inf)
     return x_segsum
+
+
+class CosineTempDecay:
+
+    def __init__(self, t_max=20000):
+        self.t_max = t_max # t_max)
+        self.ratio = 1.0
+        print("Cosine scheduler for guided training in steps {}".format(self.t_max))
+
+    def update_ratio(self, t): # real t
+        if t >= self.t_max:
+            self.ratio = 0.0
+        else:
+            rel_t = t / self.t_max
+            self.ratio = 0.5 * (1 + math.cos(rel_t * math.pi))            
+
+    def __call__(self, ):
+        return self.ratio
