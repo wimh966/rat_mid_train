@@ -47,7 +47,6 @@ class OlmoRATGuide(Base):
         self.gate_bias = nn.Parameter(torch.empty(self.d_model, **factory_kwargs))
         self.out_proj = nn.Linear(self.d_model, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
-        self.guide_scheduler = CosineTempDecay(t_max=0)
 
     def init_weights(self, init_config):
         super().init_weights(init_config)
@@ -92,7 +91,7 @@ class OlmoRATGuide(Base):
         x, q, k, g = self.prepare_input(hidden_states)
         q = self.q_norm(q).to(x.dtype)
         k = self.k_norm(k).to(x.dtype)
-        ratio = self.guide_scheduler()
+        ratio = CosineTempDecay.get_ratio()
         if ratio > 0.0:
             attention_out = self.attention_guide(x, q, k, **kwargs)
         x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model), (x, g, k))

@@ -34,18 +34,19 @@ def segsum(x: torch.Tensor, y: torch.Tensor=None):  # produce sum in the manner 
 
 class CosineTempDecay:
 
-    def __init__(self, t_max=20000):
-        self.t_max = t_max # t_max)
-        self.start_b = torch.tensor(1.0).cuda()
-        self.end_b = torch.tensor(0.0).cuda()
-        print("Cosine scheduler for guided training in steps {}".format(self.t_max))
+    start_b = torch.tensor(1.0)
+    end_b = torch.tensor(0.0)
+    ratio = None
+    t_max = 0
 
-    def update_ratio(self, t): # real t
-        if t >= self.t_max:
-            self.ratio = self.end_b
+    @classmethod
+    def update_ratio(cls, t): # real t
+        if t >= cls.t_max:
+            cls.ratio = cls.end_b
         else:
-            rel_t = t / self.t_max
-            self.ratio = self.end_b + 0.5 * (self.start_b - self.end_b) * (1 + math.cos(rel_t * math.pi))         
+            rel_t = t / cls.t_max
+            cls.ratio = cls.end_b + 0.5 * (cls.start_b - cls.end_b) * (1 + math.cos(rel_t * math.pi))         
 
-    def __call__(self, ):
-        return self.ratio
+    @classmethod
+    def get_ratio(cls):
+        return cls.ratio

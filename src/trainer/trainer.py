@@ -229,12 +229,12 @@ class Trainer:
 
     def get_guide_scheduler(self, ):
         from ..model.backbone.util import CosineTempDecay
-        guide_schedulers = []
-        for module in self.task_wrapper.modules():
-            if hasattr(module, "guide_scheduler") and isinstance(module.guide_scheduler, CosineTempDecay):
-                module.guide_scheduler.t_max = getattr(self.config.trainer, "guide_ratio", 0.5) * self.max_step
-                guide_schedulers.append(module.guide_scheduler)
-        return guide_schedulers
+        if getattr(self.config.trainer, "guide_ratio", False):
+            CosineTempDecay.t_max = int(self.config.trainer.guide_ratio * self.max_step)
+            CosineTempDecay.start_b.cuda()
+            CosineTempDecay.end_b.cuda()
+            return CosineTempDecay
+        return None
 
     def train(self, ):
         if self.step >= self.max_step - 1:
@@ -251,10 +251,10 @@ class Trainer:
                 except StopIteration:
                     trainloader_iter = iter(self.train_loader)
                     next(trainloader_iter)
-        guide_schedulers = self.get_guide_scheduler()
+        scheduler = self.get_guide_scheduler()
         for i in train_iterator:
-            for obj in guide_schedulers: 
-                obj.update_ratio(i)
+            if scheduler is not None:
+                scheduler.update_ratio(i)
             torch.cuda.synchronize()
             t0 = time.time()
             train_loss = 0.0
