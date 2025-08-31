@@ -80,6 +80,8 @@ class OlmoRAT(Base):
         num_chunk = seq_len // self.chunk_size
         shortcut = hidden_states
         x, q, k, g = self.prepare_input(hidden_states)
+        q = self.q_norm(q).to(x.dtype)
+        k = self.k_norm(k).to(x.dtype)
         x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model), (x, g, k))
         g = g.repeat(1, 1, 1, 2) # (b c l d)
         intra_xk = ascan(g, ((1.0 - g) * torch.cat([x, k], dim=-1))).to(torch.bfloat16)
@@ -89,8 +91,6 @@ class OlmoRAT(Base):
             cache.cache[self.layer_id][2][cache.bs_start: cache.bs_start + bs].copy_(intra_k[:, shift - 1: shift])
             cache.cache[self.layer_id][3][cache.bs_start: cache.bs_start + bs].copy_(intra_x[:, shift - 1: shift])
 
-        q = self.q_norm(q).to(x.dtype)
-        intra_k = self.k_norm(intra_k).to(x.dtype)
         q = q.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         intra_x = intra_x.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
         intra_k = intra_k.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2)
