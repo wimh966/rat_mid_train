@@ -36,15 +36,16 @@ class CosineTempDecay:
 
     def __init__(self, t_max=20000):
         self.t_max = t_max # t_max)
-        self.ratio = 1.0
+        self.start_b = torch.tensor(1.0).cuda()
+        self.end_b = torch.tensor(0.0).cuda()
         print("Cosine scheduler for guided training in steps {}".format(self.t_max))
 
     def update_ratio(self, t): # real t
         if t >= self.t_max:
-            self.ratio = 0.0
+            self.ratio = self.end_b
         else:
             rel_t = t / self.t_max
-            self.ratio = 0.5 * (1 + math.cos(rel_t * math.pi))            
+            self.ratio = self.end_b + 0.5 * (self.start_b - self.end_b) * (1 + math.cos(rel_t * math.pi))         
 
     def __call__(self, ):
         return self.ratio
