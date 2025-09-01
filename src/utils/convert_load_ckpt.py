@@ -37,11 +37,11 @@ def convert_from_olmo(task: LMTask, pretrained_path):
         self_attn = f"model.layers.{i}.self_attn"
         ffn = f"model.layers.{i}.mlp"
         convert_weight_bias(f"{seq_layer}.in_proj", f"{self_attn}.q_proj", st=d_model, ed=2 * d_model - 1)
-        convert_weight_bias(f"{seq_layer}.in_proj", f"{self_attn}.k_proj", st=2 * d_model, ed=-1)
+        convert_weight_bias(f"{seq_layer}.in_proj", f"{self_attn}.k_proj", st=2 * d_model, ed=3 * d_model - 1)
         convert_weight_bias(f"{seq_layer}.in_proj", f"{self_attn}.v_proj", st=0, ed=d_model - 1)
         if f"{seq_layer}.orig_in_proj.weight" in new_state_dict:
             convert_weight_bias(f"{seq_layer}.orig_in_proj", f"{self_attn}.q_proj", st=d_model, ed=2 * d_model - 1)
-            convert_weight_bias(f"{seq_layer}.orig_in_proj", f"{self_attn}.k_proj", st=2 * d_model, ed=-1)
+            convert_weight_bias(f"{seq_layer}.orig_in_proj", f"{self_attn}.k_proj", st=2 * d_model, ed=3 * d_model - 1)
             convert_weight_bias(f"{seq_layer}.orig_in_proj", f"{self_attn}.v_proj", st=0, ed=d_model - 1)
 
         convert_weight_bias(f"{seq_layer}.out_proj", f"{self_attn}.o_proj")
