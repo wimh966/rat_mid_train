@@ -76,7 +76,7 @@ class Trainer:
         if self.gpu_id != -1:
             self.task_wrapper = torch.nn.parallel.DistributedDataParallel(
                 self.task, device_ids=[self.local_rank], output_device=self.local_rank,
-                find_unused_parameters=False)  # we use self.task to show information, but task_wrapper for training and inference
+                find_unused_parameters=True)  # we use self.task to show information, but task_wrapper for training and inference
             if self.config.trainer.torch_compile:
                 self.task_wrapper = torch.compile(self.task_wrapper)
         self.set_logging()
@@ -228,12 +228,12 @@ class Trainer:
         pass
 
     def get_guide_scheduler(self, ):
-        from ..model.backbone.util import CosineTempDecay
+        from ..model.backbone.util import LinearTempDecay
         if getattr(self.config.trainer, "guide_ratio", False):
-            CosineTempDecay.t_max = int(self.config.trainer.guide_ratio * self.max_step)
-            CosineTempDecay.start_b.cuda()
-            CosineTempDecay.end_b.cuda()
-            return CosineTempDecay
+            LinearTempDecay.t_max = int(self.config.trainer.guide_ratio * self.max_step)
+            LinearTempDecay.start_b.cuda()
+            LinearTempDecay.end_b.cuda()
+            return LinearTempDecay
         return None
 
     def train(self, ):

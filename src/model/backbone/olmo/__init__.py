@@ -2,3 +2,4 @@ from .olmo_attention import OlmoAttention
 from .olmo_mlp import OlmoFFN
 from .olmo_rat import OlmoRAT
 from .olmo_rat_guide import OlmoRATGuide
+from .olmo_rat_guide_linear import OlmoRATGuideLinear

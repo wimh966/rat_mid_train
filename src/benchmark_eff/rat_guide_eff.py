@@ -17,6 +17,7 @@ for registry in registries:
 
 from src.model.backbone.olmo.olmo_rat_guide import OlmoRATGuide as rat_module
 from src.model.embedding.pe import RoPEInterRoPE
+from src.model.backbone.util import LinearTempDecay
 from config import *
 
 
@@ -33,8 +34,9 @@ class RAT:
     def build(self, return_cache=False):
         assert return_cache is False
         rat = rat_module(**self.config, chunk_size=self.chunk_size, fgate_dim=128, layer_id=0).cuda()
-        rat.guide_scheduler.t_max = 1000
-        rat.guide_scheduler.update_ratio(10)
+        LinearTempDecay.t_max = 20
+        LinearTempDecay.start_b.cuda()
+        LinearTempDecay.end_b.cuda()
         torch._dynamo.reset()
         rat = torch.compile(rat)
         rope = RoPEInterRoPE(dim=self.config.d_head, max_seq_len=self.seq_len, chunk_size=self.chunk_size, max_num_chunk=self.max_num_chunk, base=10000, device="cuda")
@@ -56,7 +58,8 @@ class RAT:
         torch.cuda.synchronize()
         t0 = time.time()
         for i in range(10):
-            model.guide_scheduler.update_ratio(i)
+            LinearTempDecay.update_ratio(i)
+            print(LinearTempDecay.get_ratio())
             train()
         torch.cuda.synchronize()
         t2 = time.time()

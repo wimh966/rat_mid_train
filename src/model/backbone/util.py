@@ -32,11 +32,11 @@ def segsum(x: torch.Tensor, y: torch.Tensor=None):  # produce sum in the manner 
     return x_segsum
 
 
-class CosineTempDecay:
+class LinearTempDecay:
 
     start_b = torch.tensor(1.0)
     end_b = torch.tensor(0.0)
-    ratio = None
+    ratio = start_b
     t_max = 0
 
     @classmethod
@@ -45,7 +45,7 @@ class CosineTempDecay:
             cls.ratio = cls.end_b
         else:
             rel_t = t / cls.t_max
-            cls.ratio = cls.end_b + 0.5 * (cls.start_b - cls.end_b) * (1 + math.cos(rel_t * math.pi))         
+            cls.ratio = cls.end_b + (cls.start_b - cls.end_b) * (1.0 - rel_t)
 
     @classmethod
     def get_ratio(cls):

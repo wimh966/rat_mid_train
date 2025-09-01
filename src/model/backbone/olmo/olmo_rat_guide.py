@@ -5,7 +5,7 @@ import torch.nn.functional as F
 from torch.nn.attention import flex_attention as fla
 from ....utils.registry import layer_registry, norm_registry
 from ...base import Base
-from ..util import apply_rotary_pos_emb, CosineTempDecay
+from ..util import apply_rotary_pos_emb, LinearTempDecay
 from ...op import merge_last_token_naive, ascan
 from ..cache import RATCache
 
@@ -91,7 +91,7 @@ class OlmoRATGuide(Base):
         x, q, k, g = self.prepare_input(hidden_states)
         q = self.q_norm(q).to(x.dtype)
         k = self.k_norm(k).to(x.dtype)
-        ratio = CosineTempDecay.get_ratio()
+        ratio = LinearTempDecay.get_ratio()
         if ratio > 0.0:
             attention_out = self.attention_guide(x, q, k, **kwargs)
         x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model), (x, g, k))
