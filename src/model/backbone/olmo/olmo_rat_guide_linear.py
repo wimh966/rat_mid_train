@@ -8,6 +8,7 @@ from ...base import Base
 from ..util import apply_rotary_pos_emb, LinearTempDecay
 from ...op import merge_last_token_naive, ascan
 from ..cache import RATCache
+from .olmo_attention import OlmoAttention
 
 
 @layer_registry.register("olmo_rat_guide_linear")
@@ -22,6 +23,7 @@ class OlmoRATGuideLinear(Base):
         fgate_dim=160,
         init=None,
         ln="layernorm",
+        mix="add", # add or replace
         **kwargs,
     ):
         super().__init__()
@@ -42,15 +44,14 @@ class OlmoRATGuideLinear(Base):
         self.q_norm = norm_registry[ln](self.d_model, eps=1.0e-6, **factory_kwargs)
         self.k_norm = norm_registry[ln](self.d_model, eps=1.0e-6, **factory_kwargs)
 
-        self.orig_in_proj = nn.Linear(d_model, 3 * self.d_model, bias=bias, **factory_kwargs)
-        self.orig_q_norm = norm_registry[ln](self.d_model, eps=1.0e-6, **factory_kwargs)
-        self.orig_k_norm = norm_registry[ln](self.d_model, eps=1.0e-6, **factory_kwargs)
+        self.orig_attn = OlmoAttention(d_model, num_head, bias=bias, init=init, ln=ln, **kwargs)
 
         self.down_proj = nn.Linear(d_model, fgate_dim, bias=False, **factory_kwargs)
         self.up_proj = nn.Linear(fgate_dim, d_model, bias=False, **factory_kwargs)
         self.gate_bias = nn.Parameter(torch.empty(self.d_model, **factory_kwargs))
         self.out_proj = nn.Linear(self.d_model, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
+        self.mix = mix
 
     def init_weights(self, init_config):
         super().init_weights(init_config)
@@ -76,29 +77,30 @@ class OlmoRATGuideLinear(Base):
         return q_idx // self.chunk_size > kv_idx
 
     def attention_guide(self, hidden_states, **kwargs):
-        inp = self.orig_in_proj(hidden_states)
-        x, q, k = torch.split(inp, [self.d_model, self.d_model, self.d_model], dim=-1)
-        q = self.orig_q_norm(q)
-        k = self.orig_k_norm(k)
-        bs, seq_len, _ = x.shape
-        x, q, k = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (x, q, k))
-        rotary_pos_emb = kwargs.get(f"rope", None) # (b a l p)
-        if rotary_pos_emb is None:
-            raise NotImplementedError
-        cos, sin = rotary_pos_emb
-        q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[None, None, :, :], sin[None, None, :, :])
-        q_rope, k_rope = q_rope.to(x.dtype), k_rope.to(x.dtype)
-        attn_out = F.scaled_dot_product_attention(q_rope, k_rope, x, is_causal=True).transpose(1, 2).reshape(bs, seq_len, self.d_model)
-        return attn_out
+        return self.orig_attn(hidden_states, **kwargs)
+        # inp = self.orig_in_proj(hidden_states)
+        # x, q, k = torch.split(inp, [self.d_model, self.d_model, self.d_model], dim=-1)
+        # q = self.orig_q_norm(q)
+        # k = self.orig_k_norm(k)
+        # bs, seq_len, _ = x.shape
+        # x, q, k = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (x, q, k))
+        # rotary_pos_emb = kwargs.get(f"rope", None) # (b a l p)
+        # if rotary_pos_emb is None:
+        #     raise NotImplementedError
+        # cos, sin = rotary_pos_emb
+        # q_rope, k_rope = apply_rotary_pos_emb(q, k, cos[None, None, :, :], sin[None, None, :, :])
+        # q_rope, k_rope = q_rope.to(x.dtype), k_rope.to(x.dtype)
+        # attn_out = F.scaled_dot_product_attention(q_rope, k_rope, x, is_causal=True).transpose(1, 2).reshape(bs, seq_len, self.d_model)
+        # return attn_out
 
     def forward(self, hidden_states, cache: RATCache=None, **kwargs):
         bs, seq_len, _ = hidden_states.shape
         assert seq_len % self.chunk_size == 0
         num_chunk = seq_len // self.chunk_size
-        shortcut = hidden_states
         ratio = LinearTempDecay.get_ratio()
         if ratio > 0.0:
             attention_out = self.attention_guide(hidden_states, **kwargs)
+        shortcut = hidden_states
         x, q, k, g = self.prepare_input(hidden_states)
         x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model), (x, g, k))
         g = g.repeat(1, 1, 1, 2) # (b c l d)
@@ -126,9 +128,15 @@ class OlmoRATGuideLinear(Base):
         inter_out, inter_lse = fla.flex_attention(q, chunk_intra_k, chunk_intra_x, scale=self.softmax_scale, block_mask=block_mask, return_lse=True)
         intra_lse = (torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale).to(torch.float32)
         out = merge_last_token_naive(inter_out, intra_x, inter_lse, intra_lse).transpose(1, 2).reshape(bs, seq_len, self.d_model)
-        if ratio > 0.0:
-            out = ratio * attention_out + (1.0 - ratio) * out
         final_out = self.output_norm(self.out_proj(out)) + shortcut
+        if ratio > 0.0:
+            # final_out: torch.Tensor
+            # print("attention out: norm {:.2f}, min {:.2f}, max {:.2f}".format(torch.norm(attention_out), attention_out.min(), attention_out.max()))
+            # print("final out: norm {:.2f}, min {:.2f}, max {:.2f}".format(torch.norm(final_out), final_out.min(), final_out.max()))
+            if self.mix == "replace":
+                final_out = torch.where(torch.rand_like(final_out) < ratio, attention_out, final_out)
+            else:
+                final_out = ratio * attention_out + (1.0 - ratio) * final_out
         return final_out
 
     def step(self, hidden_states, cache: RATCache=None, **kwargs): # (b, 1, d)

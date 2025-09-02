@@ -16,7 +16,7 @@ data: # val: pg19 temp, and no mixing now
   global_batch_size: 512
   seq_len: 4096
   train:
-    limit_tokens: ${eval:"50*10**9"}
+    limit_tokens: ${eval:"10*10**9"}
   val:
     limit_tokens: -1
 
