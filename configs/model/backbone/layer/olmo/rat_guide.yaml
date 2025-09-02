@@ -8,3 +8,4 @@ init: ${model.backbone.init}
 chunk_size: 4
 ln: ${model.backbone.ln}
 fgate_dim: ${eval:${.d_model} // 16}
+mix: replace_fixed

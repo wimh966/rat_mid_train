@@ -22,6 +22,7 @@ class OlmoRATGuide(Base):
         fgate_dim=160,
         init=None,
         ln="layernorm",
+        mix="replace_fixed",
         **kwargs,
     ):
         super().__init__()
@@ -47,6 +48,7 @@ class OlmoRATGuide(Base):
         self.gate_bias = nn.Parameter(torch.empty(self.d_model, **factory_kwargs))
         self.out_proj = nn.Linear(self.d_model, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
+        self.mix = mix
 
     def init_weights(self, init_config):
         super().init_weights(init_config)
@@ -121,7 +123,12 @@ class OlmoRATGuide(Base):
         intra_lse = (torch.einsum("balp,balp->bal", q, intra_k) * self.softmax_scale).to(torch.float32)
         out = merge_last_token_naive(inter_out, intra_x, inter_lse, intra_lse).transpose(1, 2).reshape(bs, seq_len, self.d_model)
         if ratio > 0.0:
-            out = torch.where(torch.rand_like(out) < 0.5, attention_out, out)
+            if self.mix == "replace_ratio":
+                out = torch.where(torch.rand_like(out) < ratio, attention_out, out)
+            elif self.mix == "replace_fixed":
+                out = torch.where(torch.rand_like(out) < 0.5, attention_out, out)
+            else:
+                raise NotImplementedError
         final_out = self.output_norm(self.out_proj(out)) + shortcut
         return final_out
 
@@ -169,4 +176,5 @@ class OlmoRATGuide(Base):
             model_config._name_
             + "l"
             + f"{model_config.chunk_size}"
+            + f"{model_config.mix}"
         )
