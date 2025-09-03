@@ -253,8 +253,13 @@ class Trainer:
                     next(trainloader_iter)
         scheduler = self.get_guide_scheduler()
         for i in train_iterator:
-            if scheduler is not None:
-                scheduler.update_ratio(i)
+            if scheduler is not None and scheduler.t_max == i:
+                from ..model.backbone.olmo.olmo_rat_guide_progressive import OlmoRATGuideProgressive
+                for module in self.task_wrapper.modules():
+                    if isinstance(module, OlmoRATGuideProgressive):
+                        module.chunk_size = module.chunk_size1
+                torch._dynamo.reset()
+                self.task_wrapper = torch.compile(self.task_wrapper._orig_mod)
             torch.cuda.synchronize()
             t0 = time.time()
             train_loss = 0.0
