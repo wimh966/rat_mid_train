@@ -34,7 +34,7 @@ def segsum(x: torch.Tensor, y: torch.Tensor=None):  # produce sum in the manner 
 
 class LinearTempDecay:
 
-    start_b = torch.tensor(1.0)
+    start_b = torch.tensor(0.7)
     end_b = torch.tensor(0.0)
     ratio = start_b
     t_max = 0

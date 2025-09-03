@@ -73,10 +73,8 @@ class OlmoRATGuide(Base):
     def block_causal_mask(self, b, h, q_idx, kv_idx):
         return q_idx // self.chunk_size > kv_idx
 
-    def attention_guide(self, x, q, k, g, **kwargs):
+    def attention_guide(self, x, q, k, **kwargs):
         bs, seq_len, _ = x.shape
-        x = ((1.0 - g) * x).to(torch.bfloat16)
-        k = ((1.0 - g) * k).to(torch.bfloat16)
         x, q, k = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (x, q, k))
         rotary_pos_emb = kwargs.get(f"rope", None) # (b a l p)
         if rotary_pos_emb is None:
@@ -97,7 +95,7 @@ class OlmoRATGuide(Base):
         k = self.k_norm(k).to(x.dtype)
         ratio = LinearTempDecay.get_ratio()
         if ratio > 0.0:
-            attention_out = self.attention_guide(x, q, k, g, **kwargs)
+            attention_out = self.attention_guide(x, q, k, **kwargs).detach()
         x, g, k = map(lambda m: m.reshape(bs, num_chunk, self.chunk_size, self.d_model), (x, g, k))
         g = g.repeat(1, 1, 1, 2) # (b c l d)
         intra_xk = ascan(g, ((1.0 - g) * torch.cat([x, k], dim=-1))).to(torch.bfloat16)

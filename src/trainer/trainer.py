@@ -233,7 +233,7 @@ class Trainer:
             LinearTempDecay.t_max = int(self.config.trainer.guide_ratio * self.max_step)
             LinearTempDecay.start_b.cuda()
             LinearTempDecay.end_b.cuda()
-            self.build_optimizers(LinearTempDecay.t_max)
+            # self.build_optimizers(LinearTempDecay.t_max)
             return LinearTempDecay
         return None
 
@@ -254,14 +254,17 @@ class Trainer:
                     next(trainloader_iter)
         scheduler = self.get_guide_scheduler()
         for i in train_iterator:
-            if scheduler is not None and scheduler.t_max == i:
-                from ..model.backbone.olmo.olmo_rat_guide_progressive import OlmoRATGuideProgressive
-                for module in self.task_wrapper.modules():
-                    if isinstance(module, OlmoRATGuideProgressive):
-                        module.chunk_size = module.chunk_size1
-                torch._dynamo.reset()
-                self.task_wrapper = torch.compile(self.task_wrapper._orig_mod)
-                self.build_optimizers(self.max_step - scheduler.t_max)
+            # progressive training
+            # if scheduler is not None and scheduler.t_max == i:
+            #     from ..model.backbone.olmo.olmo_rat_guide_progressive import OlmoRATGuideProgressive
+            #     for module in self.task_wrapper.modules():
+            #         if isinstance(module, OlmoRATGuideProgressive):
+            #             module.chunk_size = module.chunk_size1
+            #     torch._dynamo.reset()
+            #     self.task_wrapper = torch.compile(self.task_wrapper._orig_mod)
+            #     self.build_optimizers(self.max_step - scheduler.t_max)
+            if scheduler is not None:
+                scheduler.update_ratio(i)
             torch.cuda.synchronize()
             t0 = time.time()
             train_loss = 0.0
