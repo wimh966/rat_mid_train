@@ -76,6 +76,7 @@ class OlmoRATGuideLinear(Base):
     def block_causal_mask(self, b, h, q_idx, kv_idx):
         return q_idx // self.chunk_size > kv_idx
 
+    @torch.no_grad()
     def attention_guide(self, hidden_states, **kwargs):
         return self.orig_attn(hidden_states, **kwargs)
         # inp = self.orig_in_proj(hidden_states)

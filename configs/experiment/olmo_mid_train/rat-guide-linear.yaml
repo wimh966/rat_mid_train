@@ -30,7 +30,7 @@ optim:
     eta_min: 1.0e-6
 
 wandb:
-  job_type: olmo_mid_train_guide_linear
+  job_type: olmo_mid_train_guide_linear_detach
 
 model:
   backbone:
