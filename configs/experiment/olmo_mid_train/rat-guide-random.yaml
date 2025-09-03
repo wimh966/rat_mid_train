@@ -67,7 +67,7 @@ trainer:
   eval_when_log: false
   dtype: bfloat16
   pretrained_path: /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth
-  guide_ratio: 0.3
+  guide_ratio: 0.4
   # /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth
   # /home/xwei/fake_path/sequence_model/olmo_mid_train/dolmino/381_stage1.pth
   # /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth
