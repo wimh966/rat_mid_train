@@ -70,7 +70,7 @@ class Trainer:
         self.max_step = self.max_epoch * len(self.train_loader) // self.gradient_accumulation_steps # before optimizers
         self.set_load_save()
         self.build_task()
-        self.build_optimizers()
+        self.build_optimizers(self.max_step)
         # load checkpoint and consider ddp
         self.resume_kwargs = self.load_checkpoint()
         if self.gpu_id != -1:
@@ -138,7 +138,7 @@ class Trainer:
             convert_load_ckpt.convert(self.task, self.config.trainer.pretrained_path)
         self.task = self.task.to(self.device).to(torch.float32)
 
-    def build_optimizers(self,):
+    def build_optimizers(self, max_step):
         param_lr_dict = {1: []}
         for p in self.task.parameters():
             if hasattr(p, "_lr_mult") and p._lr_mult not in param_lr_dict:
@@ -153,9 +153,9 @@ class Trainer:
 
         self.optimizer = util_config.instantiate(optimizer_registry, self.config.optim.optimizer, param_groups)
         if self.config.optim.lr_scheduler._name_ in ["cosine", "constant"]:
-            self.config.optim.lr_scheduler.T_max = self.max_step
+            self.config.optim.lr_scheduler.T_max = max_step
 
-        self.lr_scheduler = util_config.instantiate(lr_scheduler_registry, self.config.optim.lr_scheduler, optimizer=self.optimizer) if self.max_step != 0 else None
+        self.lr_scheduler = util_config.instantiate(lr_scheduler_registry, self.config.optim.lr_scheduler, optimizer=self.optimizer) if max_step != 0 else None
         self.gradient_clipping = getattr(self.config.trainer, "gradient_clipping", False)
 
     def print_info(self, type="init"):
@@ -233,6 +233,7 @@ class Trainer:
             LinearTempDecay.t_max = int(self.config.trainer.guide_ratio * self.max_step)
             LinearTempDecay.start_b.cuda()
             LinearTempDecay.end_b.cuda()
+            self.build_optimizers(LinearTempDecay.t_max)
             return LinearTempDecay
         return None
 
@@ -260,6 +261,7 @@ class Trainer:
                         module.chunk_size = module.chunk_size1
                 torch._dynamo.reset()
                 self.task_wrapper = torch.compile(self.task_wrapper._orig_mod)
+                self.build_optimizers(self.max_step - scheduler.t_max)
             torch.cuda.synchronize()
             t0 = time.time()
             train_loss = 0.0
