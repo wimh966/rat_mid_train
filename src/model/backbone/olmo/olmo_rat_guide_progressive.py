@@ -53,11 +53,8 @@ class OlmoRATGuideProgressive(Base):
     def init_weights(self, init_config):
         super().init_weights(init_config)
         if self.chunk_size != 1:
-            torch.nn.init.zeros_(self.down_proj.weight)
-            torch.nn.init.zeros_(self.up_proj.weight)
-            torch.nn.init.constant_(self.gate_bias, -8.0)
-            # torch.nn.init.uniform_(self.gate_bias, 1, self.chunk_size - 1)
-            # self.gate_bias.data = torch.log(self.gate_bias.data)
+            torch.nn.init.uniform_(self.gate_bias, 1, self.chunk_size - 1)
+            self.gate_bias.data = torch.log(self.gate_bias.data)
 
     def apply_rope(self, q, k, **kwargs):
         rotary_pos_emb = kwargs.get(f"interrope_{self.chunk_size}", None) # (b a l p)
@@ -155,4 +152,5 @@ class OlmoRATGuideProgressive(Base):
             model_config._name_
             + "l"
             + f"{model_config.chunk_size}"
+            + f"{model_config.chunk_size1}"
         )
