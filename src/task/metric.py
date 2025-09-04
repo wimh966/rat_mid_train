@@ -32,7 +32,6 @@ class CrossEntropyLoss(nn.Module):
         return loss, z_loss
 
 
-# metric_registry.register("cross_entropy", nn.CrossEntropyLoss)
 @metric_registry.register("ce_kd")
 class CEKDLoss(nn.Module):
     def __init__(self, ignore_index=-100, reduction="mean", compute_kd_loss=False, kd_loss_multiplier=1.0):
@@ -64,6 +63,36 @@ class CEKDLoss(nn.Module):
         # y = torch.sum(prod_probs_teacher, dim=-1)
         # true_distill_loss = self.kd_loss_multiplier * torch.sum(y * mask, dim=0) / torch.sum(mask, dim=0) + distil_loss
         # print("loss: {:.4f}, true_distill_loss: {:.4f}".format(loss, true_distill_loss))
+        return loss, distil_loss
+
+
+@metric_registry.register("ce_rkd")
+class CERKDLoss(nn.Module):
+    def __init__(self, ignore_index=-100, reduction="mean", compute_kd_loss=False, kd_loss_multiplier=1.0):
+        super().__init__()
+        self.ignore_index = ignore_index
+        self.compute_kd_loss = compute_kd_loss
+        self.kd_loss_multiplier = kd_loss_multiplier
+        assert reduction == "mean"
+
+    def forward(self, preds_tuple: Tuple[torch.Tensor, torch.Tensor], target: torch.Tensor) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        preds, teacher_preds = preds_tuple
+        preds = preds.view(-1, preds.shape[-1])
+        target = target.view(-1)
+        loss = F.cross_entropy(preds, target, ignore_index=self.ignore_index)
+        if not self.compute_kd_loss:
+            return loss, None
+        teacher_preds = teacher_preds.view(-1, teacher_preds.shape[-1])
+        student_probs = F.softmax(preds, dim=-1, dtype=torch.float32)
+        student_logprobs = F.log_softmax(preds, dim=-1, dtype=torch.float32)
+        teacher_logprobs = F.log_softmax(teacher_preds, dim=-1, dtype=torch.float32)
+        inf_mask = torch.isinf(teacher_preds) | torch.isinf(preds)
+        prod_probs = torch.masked_fill(student_probs * teacher_logprobs, inf_mask, 0)
+        prod_probs -= torch.masked_fill(student_probs * student_logprobs, inf_mask, 0)
+        x = torch.sum(prod_probs, dim=-1).view(-1)
+        mask = (target != self.ignore_index).int().view(-1)
+        distil_loss = -torch.sum(x * mask, dim=0) / torch.sum(mask, dim=0)
+        distil_loss = self.kd_loss_multiplier * distil_loss
         return loss, distil_loss
 
 

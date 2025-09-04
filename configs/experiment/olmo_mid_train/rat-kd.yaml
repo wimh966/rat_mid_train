@@ -57,9 +57,9 @@ task:
   ignore_index: -100
   tie_embedding: false
   loss:
-    _name_: ce_kd
+    _name_: ce_rkd
     compute_kd_loss: true
-    kd_loss_multiplier: 0.1
+    kd_loss_multiplier: 1.0
 
 trainer:
   kd_loss: true
