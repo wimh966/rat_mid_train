@@ -141,7 +141,7 @@ class Trainer:
                                              device=self.device,
                                              dtype=torch.float32))
         if self.config.trainer.pretrained_path is not None:
-            convert_load_ckpt.convert(self.task, self.teacher_config.trainer.pretrained_path)
+            convert_load_ckpt.convert(self.task, "/home/xwei/fake_path/sequence_model/olmo_mid_train/stage1/1907.pth")
         self.task = self.task.to(self.device).to(torch.float32)
         if self.config.trainer.kd_loss:
             self.teacher_task = (util_config.instantiate(task_registry,
@@ -304,7 +304,7 @@ class Trainer:
                     loss = loss / self.gradient_accumulation_steps
                     train_loss = train_loss + loss.item()
                     if z_loss is not None:
-                        z_loss = z_loss / self.gradient_accumulation_steps * (self.optimizer.param_groups[0]["lr"] / self.config.optim.optimizer.lr)
+                        z_loss = z_loss / self.gradient_accumulation_steps
                         train_z_loss = train_z_loss + z_loss.item()
                         loss = loss + z_loss
                     loss.backward()
