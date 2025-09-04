@@ -59,7 +59,7 @@ task:
   loss:
     _name_: ce_kd
     compute_kd_loss: true
-    kd_loss_multiplier: 0.5
+    kd_loss_multiplier: 0.1
 
 trainer:
   kd_loss: true

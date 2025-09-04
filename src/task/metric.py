@@ -58,6 +58,12 @@ class CEKDLoss(nn.Module):
         mask = (target != self.ignore_index).int().view(-1)
         distil_loss = -torch.sum(x * mask, dim=0) / torch.sum(mask, dim=0)
         distil_loss = self.kd_loss_multiplier * distil_loss
+
+        # teacher_logprobs = F.log_softmax(teacher_preds, dim=-1, dtype=torch.float32)
+        # prod_probs_teacher = torch.masked_fill(teacher_probs * teacher_logprobs, inf_mask, 0)
+        # y = torch.sum(prod_probs_teacher, dim=-1)
+        # true_distill_loss = self.kd_loss_multiplier * torch.sum(y * mask, dim=0) / torch.sum(mask, dim=0) + distil_loss
+        # print("loss: {:.4f}, true_distill_loss: {:.4f}".format(loss, true_distill_loss))
         return loss, distil_loss
 
 
