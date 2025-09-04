@@ -12,6 +12,7 @@ import torch.nn as nn
 from easydict import EasyDict
 from omegaconf import OmegaConf
 import torch.distributed as dist
+from copy import deepcopy
 import torch.profiler as tp
 from ..utils import config as util_config
 from ..utils import convert_load_ckpt
@@ -52,6 +53,11 @@ class Trainer:
         # configs
         self.config = EasyDict(OmegaConf.to_container(config, resolve=True, throw_on_missing=True))
         self.train_dtype = name2torchdtype.get(self.config.trainer.dtype)
+        if self.config.trainer.kd_loss:
+            teacher_config = deepcopy(config)
+            teacher_config.model.backbone.seq_cell = teacher_config.model.backbone.seq_cell_kd
+            teacher_config.model.embedding.pe = teacher_config.model.embedding.pe_kd
+            self.teacher_config = EasyDict(OmegaConf.to_container(teacher_config, resolve=True, throw_on_missing=True))
         # gpus
         self.gpu_id = int(os.getenv("RANK", -1))  # gpu_id means global rank
         assert self.gpu_id != -1, "we only support torchrun in job submission"
@@ -137,6 +143,15 @@ class Trainer:
         if self.config.trainer.pretrained_path is not None:
             convert_load_ckpt.convert(self.task, self.config.trainer.pretrained_path)
         self.task = self.task.to(self.device).to(torch.float32)
+        if self.config.trainer.kd_loss:
+            self.teacher_task = (util_config.instantiate(task_registry,
+                                                config=self.teacher_config.task,
+                                                model_config=self.teacher_config.model,
+                                                device=self.device,
+                                                dtype=torch.float32))
+            if self.teacher_config.trainer.pretrained_path is not None:
+                convert_load_ckpt.convert(self.teacher_task, self.teacher_config.trainer.pretrained_path)
+            self.teacher_task = self.teacher_task.to(self.device).to(torch.float32)
 
     def build_optimizers(self, max_step):
         param_lr_dict = {1: []}
@@ -224,6 +239,9 @@ class Trainer:
     def forward(self,):
         pass
 
+    def forward_kd(self, ):
+        pass
+
     def validate(self, ):
         pass
 
@@ -279,7 +297,10 @@ class Trainer:
                 with ctx_fn():
                     inputs = inputs.to("cuda", non_blocking=True)
                     labels = labels.to("cuda", non_blocking=True)
-                    loss, z_loss, _ = self.forward(inputs, labels)
+                    if self.config.trainer.kd_loss:
+                        loss, z_loss, _ = self.forward_kd(inputs, labels)
+                    else:
+                        loss, z_loss, _ = self.forward(inputs, labels)
                     loss = loss / self.gradient_accumulation_steps
                     train_loss = train_loss + loss.item()
                     if z_loss is not None:

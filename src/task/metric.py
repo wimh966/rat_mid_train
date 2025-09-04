@@ -32,5 +32,34 @@ class CrossEntropyLoss(nn.Module):
         return loss, z_loss
 
 
+# metric_registry.register("cross_entropy", nn.CrossEntropyLoss)
+@metric_registry.register("ce_kd")
+class CEKDLoss(nn.Module):
+    def __init__(self, ignore_index=-100, reduction="mean", compute_kd_loss=False, kd_loss_multiplier=1.0):
+        super().__init__()
+        self.ignore_index = ignore_index
+        self.compute_kd_loss = compute_kd_loss
+        self.kd_loss_multiplier = kd_loss_multiplier
+        assert reduction == "mean"
+
+    def forward(self, preds_tuple: Tuple[torch.Tensor, torch.Tensor], target: torch.Tensor) -> Tuple[torch.Tensor, Optional[torch.Tensor]]:
+        preds, teacher_preds = preds_tuple
+        preds = preds.view(-1, preds.shape[-1])
+        target = target.view(-1)
+        loss = F.cross_entropy(preds, target, ignore_index=self.ignore_index)
+        if not self.compute_kd_loss:
+            return loss, None
+        teacher_preds = teacher_preds.view(-1, teacher_preds.shape[-1])
+        teacher_probs = F.softmax(teacher_preds, dim=-1, dtype=torch.float32)
+        inf_mask = torch.isinf(preds)
+        student_logprobs = F.log_softmax(preds, dim=-1, dtype=torch.float32)
+        prod_probs = torch.masked_fill(teacher_probs * student_logprobs, inf_mask, 0)
+        x = torch.sum(prod_probs, dim=-1)
+        mask = (target != self.ignore_index).int().view(-1)
+        distil_loss = -torch.sum(x * mask, dim=0) / torch.sum(mask, dim=0)
+        distil_loss = self.kd_loss_multiplier * distil_loss
+        return loss, distil_loss
+
+
 metric_registry.register("ppl", Perplexity) # ignore_index
 metric_registry.register("mse", torch.nn.MSELoss)

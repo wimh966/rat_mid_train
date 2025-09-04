@@ -18,6 +18,7 @@ hydra:
     dir: ${base_dir}/hydra/${now:%Y-%m-%d}/${now:%H-%M-%S}
 
 trainer:
+  kd_loss: false
   test_speed: false
   max_epoch: 1
   device: cuda

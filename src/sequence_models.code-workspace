@@ -42,6 +42,9 @@
 		},
 		{
 			"path": "../../sequence_model_parallel"
+		},
+		{
+			"path": "../../../ml_code_collection"
 		}
 	],
 	"settings": {

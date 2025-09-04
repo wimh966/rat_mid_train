@@ -5,6 +5,7 @@ from tqdm import tqdm
 import torch
 import json
 import os
+import torch.nn.functional as F
 from collections import defaultdict
 from typing import Union
 import torch.distributed as dist
@@ -35,6 +36,15 @@ class LMTrainer(trainer.Trainer):
             preds = self.task_wrapper(input_ids=input_ids, seq_start=0, cache=None).to(torch.float32)
         loss, z_loss = self.task.get_loss(preds, labels)
         return loss, z_loss, preds
+
+    def forward_kd(self, input_ids, labels):
+        with torch.amp.autocast("cuda", enabled=True, dtype=self.train_dtype):
+            preds = self.task_wrapper(input_ids=input_ids, seq_start=0, cache=None).to(torch.float32)
+            with torch.no_grad():
+                teacher_preds = self.teacher_task(input_ids=input_ids, seq_start=0, cache=None).to(torch.float32).detach()
+        loss, kd_loss = self.task.get_loss([preds, teacher_preds], labels)
+        # print("Loss {:.4f}, KD loss {:.4f}".format(loss, kd_loss))
+        return loss, kd_loss, preds
 
     @torch.no_grad()
     def validate(self):
