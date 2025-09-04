@@ -59,7 +59,7 @@ task:
   loss:
     _name_: ce_kd
     compute_kd_loss: true
-    kd_loss_multiplier: 1.0
+    kd_loss_multiplier: 0.5
 
 trainer:
   kd_loss: true
@@ -72,7 +72,7 @@ trainer:
   log_interval: 50
   eval_when_log: false
   dtype: bfloat16
-  pretrained_path: /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth 
+  pretrained_path: /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth
   # /home/xwei/fake_path/sequence_model/olmo_mid_train/stage1/1907.pth
   # /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth
   # /home/xwei/fake_path/sequence_model/olmo_mid_train/dolmino/381_stage1.pth
