@@ -305,8 +305,8 @@ class Trainer:
                     loss = loss / self.gradient_accumulation_steps
                     train_loss = train_loss + loss.item()
                     if z_loss is not None:
-                        z_loss = z_loss / self.gradient_accumulation_steps
-                        # z_loss = z_loss / self.gradient_accumulation_steps * (self.optimizer.param_groups[0]["lr"] / self.config.optim.optimizer.lr)
+                        # z_loss = z_loss / self.gradient_accumulation_steps
+                        z_loss = z_loss / self.gradient_accumulation_steps * (self.optimizer.param_groups[0]["lr"] / self.config.optim.optimizer.lr)
                         train_z_loss = train_z_loss + z_loss.item()
                         loss = loss + z_loss
                     loss.backward()
