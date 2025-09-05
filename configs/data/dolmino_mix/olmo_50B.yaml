@@ -24,4 +24,4 @@ val:
   num_bytes: ${..num_bytes}
   vocab_size: ${..vocab_size}
   ignore_input_index: ${..ignore_input_index}
-  limit_tokens: ${eval:"512000*1024"}  # 0.5B tokens
+  limit_tokens: ${eval:"51200*1024"}  # 0.5B tokens
