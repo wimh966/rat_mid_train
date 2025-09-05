@@ -1,7 +1,6 @@
 import torch
 from easydict import EasyDict
 from ..task.task import LMTask
-from ..model.backbone.olmo.olmo_rat_guide_linear import OlmoRATGuideLinear
 
 
 def convert_from_sequence_models(task: LMTask, pretrained_path):
@@ -40,15 +39,7 @@ def convert_from_olmo(task: LMTask, pretrained_path):
         convert_weight_bias(f"{seq_layer}.in_proj", f"{self_attn}.q_proj", st=d_model, ed=2 * d_model - 1)
         convert_weight_bias(f"{seq_layer}.in_proj", f"{self_attn}.k_proj", st=2 * d_model, ed=3 * d_model - 1)
         convert_weight_bias(f"{seq_layer}.in_proj", f"{self_attn}.v_proj", st=0, ed=d_model - 1)
-        if isinstance(task.backbone.layers[i].seq_layer, OlmoRATGuideLinear):
-            convert_weight_bias(f"{seq_layer}.orig_attn.in_proj", f"{self_attn}.q_proj", st=d_model, ed=2 * d_model - 1)
-            convert_weight_bias(f"{seq_layer}.orig_attn.in_proj", f"{self_attn}.k_proj", st=2 * d_model, ed=3 * d_model - 1)
-            convert_weight_bias(f"{seq_layer}.orig_attn.in_proj", f"{self_attn}.v_proj", st=0, ed=d_model - 1)
-            convert_weight_bias(f"{seq_layer}.orig_attn.q_norm", f"{self_attn}.q_norm")
-            convert_weight_bias(f"{seq_layer}.orig_attn.k_norm", f"{self_attn}.k_norm")
-            convert_weight_bias(f"{seq_layer}.orig_attn.output_norm", f"model.layers.{i}.post_attention_layernorm")
-            convert_weight_bias(f"{seq_layer}.orig_attn.out_proj", f"{self_attn}.o_proj")
-            assert new_state_dict[f"{seq_layer}.orig_attn.in_proj.weight"].data_ptr() != new_state_dict[f"{seq_layer}.in_proj.weight"].data_ptr()
+
         convert_weight_bias(f"{seq_layer}.out_proj", f"{self_attn}.o_proj")
         convert_weight_bias(f"{hidden_layer}.gate_up_proj", f"{ffn}.gate_proj", st=0, ed=d_ffn - 1)
         convert_weight_bias(f"{hidden_layer}.gate_up_proj", f"{ffn}.up_proj", st=d_ffn, ed=-1)

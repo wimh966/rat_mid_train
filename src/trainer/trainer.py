@@ -141,8 +141,7 @@ class Trainer:
                                              device=self.device,
                                              dtype=torch.float32))
         if self.config.trainer.pretrained_path is not None:
-            convert_load_ckpt.convert(self.task, self.teacher_config.trainer.pretrained_path)
-            # convert_load_ckpt.convert(self.task, "/home/xwei/fake_path/sequence_model/olmo_mid_train/stage1/1907.pth")
+            convert_load_ckpt.convert(self.task, self.config.trainer.pretrained_path)
         self.task = self.task.to(self.device).to(torch.float32)
         if self.config.trainer.kd_loss:
             self.teacher_task = (util_config.instantiate(task_registry,
@@ -155,23 +154,25 @@ class Trainer:
             self.teacher_task = self.teacher_task.to(self.device).to(torch.float32)
 
     def build_optimizers(self, max_step):
-        param_lr_dict = {1: []}
+        param_optim_dict = {"optim": [], "optim1": []}
         for p in self.task.parameters():
-            if hasattr(p, "_lr_mult") and p._lr_mult not in param_lr_dict:
-                param_lr_dict[p._lr_mult] = [p]
-            elif hasattr(p, "_lr_mult") and p._lr_mult in param_lr_dict:
-                param_lr_dict[p._lr_mult].append(p)
+            if hasattr(self.config.optim, "optimizer1") and hasattr(p, "_optimizer1"):
+                param_optim_dict["optim1"].append(p)
             else:
-                param_lr_dict[1].append(p)
-        param_groups = []
-        for k, v in param_lr_dict.items():
-            param_groups.append({"params": v, "lr": self.config.optim.optimizer.lr * k})
-
-        self.optimizer = util_config.instantiate(optimizer_registry, self.config.optim.optimizer, param_groups)
+                param_optim_dict["optim"].append(p)
+        self.optimizer = util_config.instantiate(optimizer_registry, self.config.optim.optimizer, param_optim_dict["optim"])
         if self.config.optim.lr_scheduler._name_ in ["cosine", "constant"]:
             self.config.optim.lr_scheduler.T_max = max_step
 
         self.lr_scheduler = util_config.instantiate(lr_scheduler_registry, self.config.optim.lr_scheduler, optimizer=self.optimizer) if max_step != 0 else None
+
+        if len(param_optim_dict["optim1"]) != 0:
+            self.optimizer1 = util_config.instantiate(optimizer_registry, self.config.optim.optimizer1, param_optim_dict["optim1"])
+            if self.config.optim.lr_scheduler._name_ in ["cosine", "constant"]:
+                self.config.optim.lr_scheduler.T_max = max_step
+            self.lr_scheduler1 = util_config.instantiate(lr_scheduler_registry, self.config.optim.lr_scheduler, optimizer=self.optimizer1) if max_step != 0 else None
+        else:
+            self.optimizer1 = None
         self.gradient_clipping = getattr(self.config.trainer, "gradient_clipping", False)
 
     def print_info(self, type="init"):
@@ -246,16 +247,6 @@ class Trainer:
     def validate(self, ):
         pass
 
-    def get_guide_scheduler(self, ):
-        from ..model.backbone.util import LinearTempDecay
-        if getattr(self.config.trainer, "guide_ratio", False):
-            LinearTempDecay.t_max = int(self.config.trainer.guide_ratio * self.max_step)
-            LinearTempDecay.start_b.cuda()
-            LinearTempDecay.end_b.cuda()
-            # self.build_optimizers(LinearTempDecay.t_max)
-            return LinearTempDecay
-        return None
-
     def train(self, ):
         if self.step >= self.max_step - 1:
             return
@@ -271,19 +262,8 @@ class Trainer:
                 except StopIteration:
                     trainloader_iter = iter(self.train_loader)
                     next(trainloader_iter)
-        scheduler = self.get_guide_scheduler()
+
         for i in train_iterator:
-            # progressive training
-            # if scheduler is not None and scheduler.t_max == i:
-            #     from ..model.backbone.olmo.olmo_rat_guide_progressive import OlmoRATGuideProgressive
-            #     for module in self.task_wrapper.modules():
-            #         if isinstance(module, OlmoRATGuideProgressive):
-            #             module.chunk_size = module.chunk_size1
-            #     torch._dynamo.reset()
-            #     self.task_wrapper = torch.compile(self.task_wrapper._orig_mod)
-            #     self.build_optimizers(self.max_step - scheduler.t_max)
-            if scheduler is not None:
-                scheduler.update_ratio(i)
             torch.cuda.synchronize()
             t0 = time.time()
             train_loss = 0.0
@@ -305,7 +285,6 @@ class Trainer:
                     loss = loss / self.gradient_accumulation_steps
                     train_loss = train_loss + loss.item()
                     if z_loss is not None:
-                        # z_loss = z_loss / self.gradient_accumulation_steps
                         z_loss = z_loss / self.gradient_accumulation_steps * (self.optimizer.param_groups[0]["lr"] / self.config.optim.optimizer.lr)
                         train_z_loss = train_z_loss + z_loss.item()
                         loss = loss + z_loss
@@ -317,6 +296,10 @@ class Trainer:
             self.optimizer.step()
             self.lr_scheduler.step()
             self.optimizer.zero_grad()
+            if self.optimizer1 is not None:
+                self.optimizer1.step()
+                self.lr_scheduler1.step()
+                self.optimizer1.zero_grad()
             torch.cuda.synchronize()
             t2 = time.time()
             self.step += 1

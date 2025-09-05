@@ -7,39 +7,35 @@ defaults:
   - /model/head: lm
   - /model/embedding: lm
   - /model/embedding@model.embedding.pe: interrope
-  - /model/backbone@orig_model.backbone: sequence
-  - /model/backbone/layer/olmo@orig_model.backbone.seq_cell: attention
-  - /model/backbone/layer/olmo@orig_model.backbone.hidden_cell: ffn
-  - /model/head@orig_model.head: lm
-  - /model/embedding@orig_model.embedding: lm
-  - /model/embedding@orig_model.embedding.pe: rope
-  - /task: recon
+  - /task: lm
   - /optim/lr_scheduler: cosine
   - /optim/optimizer: adamw
+  - /optim/optimizer@optim.optimizer1: muon
   - _self_
 
 data: # val: pg19 temp, and no mixing now
-  global_batch_size: 128
-  batch_size: 16
+  global_batch_size: 512
   seq_len: 4096
   train:
-    limit_tokens: ${eval:"0.2*10**9"}
+    limit_tokens: ${eval:"10*10**9"}
   val:
     limit_tokens: -1
 
 optim:
   optimizer:
-    lr: 1.0e-3
+    lr: 8.0e-5
     weight_decay: 0.1
     betas: [0.9,0.95]
   lr_scheduler:
-    warmup_iter: 0.01 # keep the same with the pre-training
+    warmup_iter: 0.05 # keep the same with the pre-training
     eta_min: 1.0e-6
-
+  optimizer1:
+    lr: 1.0e-3
+    weight_decay: 0.1
+    momentum: 0.95
 
 wandb:
-  job_type: olmo_mid_train_recon
-
+  job_type: olmo_mid_train_muon
 
 model:
   backbone:
@@ -58,27 +54,12 @@ model:
     pe:
       base: 500000
 
-orig_model:
-  backbone:
-    num_layers: 16
-    d_model: 2048
-    dropout: 0.0
-    bias: false
-    ln: rmsnorm
-    init:
-      _name_: fixed
-      initializer_range: 0.02
-    seq_cell:
-      d_head: 128
-  embedding:
-    pe:
-      base: 500000
-
 task:
   ignore_index: -100
   tie_embedding: false
   loss:
-    _name_: mse
+    compute_z_loss: false
+
 
 trainer:
   global_batch_size: ${data.global_batch_size}
@@ -87,8 +68,10 @@ trainer:
   load_checkpoint: true
   save_checkpoint: true
   save_interval: 0.2
-  log_interval: 20
+  log_interval: 50
   eval_when_log: false
   dtype: bfloat16
   pretrained_path: /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth
-  recon_hidden: true
+  # /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth
+  # /home/xwei/fake_path/sequence_model/olmo_mid_train/dolmino/381_stage1.pth
+  # /home/xwei/fake_path/sequence_model/olmo_pretrain/1B.pth

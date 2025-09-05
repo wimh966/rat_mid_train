@@ -45,9 +45,9 @@ class OlmoRAT(Base):
         self.down_proj = nn.Linear(d_model, fgate_dim, bias=False, **factory_kwargs)
         self.up_proj = nn.Linear(fgate_dim, d_model, bias=False, **factory_kwargs)
         self.gate_bias = nn.Parameter(torch.empty(self.d_model, **factory_kwargs))
-        # self.down_proj.weight._lr_mult = 5.0
-        # self.up_proj.weight._lr_mult = 5.0
-        # self.gate_bias._lr_mult = 5.0
+        self.down_proj.weight._optimizer1 = True
+        self.up_proj.weight._optimizer1 = True
+        # self.gate_bias._optimizer1 = True
         self.out_proj = nn.Linear(self.d_model, self.d_model, bias=bias, **factory_kwargs)
         self.init = init
 
@@ -115,6 +115,8 @@ class OlmoRAT(Base):
         kcache, vcache = cache.cache[self.layer_id][0][cache.bs_start: cache.bs_start + bs], cache.cache[self.layer_id][1][cache.bs_start: cache.bs_start + bs]
         lastkcache, lastvcache = cache.cache[self.layer_id][2][cache.bs_start: cache.bs_start + bs], cache.cache[self.layer_id][3][cache.bs_start: cache.bs_start + bs]
         x, q, k, g = self.prepare_input(hidden_states)
+        q = self.q_norm(q).to(x.dtype)
+        k = self.k_norm(k).to(x.dtype)
 
         if cache.seq_start % self.chunk_size == 0:
             new_k = ((1.0 - g) * k).to(torch.bfloat16)
@@ -124,8 +126,6 @@ class OlmoRAT(Base):
             new_x = (g * lastvcache + (1.0 - g) * x).to(torch.bfloat16)
         lastkcache.copy_(new_k)
         lastvcache.copy_(new_x)
-        q = self.q_norm(q).to(x.dtype)
-        new_k = self.k_norm(new_k).to(x.dtype)
         q, new_k, new_x = map(lambda m: m.reshape(bs, seq_len, self.num_head, self.d_head).transpose(1, 2), (q, new_k, new_x))
         q, new_k = self.apply_rope(q, new_k, **kwargs)
         kcache[:, :, cache.chunk_start: cache.chunk_start + 1].copy_(new_k)

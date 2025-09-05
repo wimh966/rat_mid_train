@@ -43,7 +43,6 @@ class LMTrainer(trainer.Trainer):
             with torch.no_grad():
                 teacher_preds = self.teacher_task(input_ids=input_ids, seq_start=0, cache=None).to(torch.float32).detach()
         loss, kd_loss = self.task.get_loss([preds, teacher_preds], labels)
-        # print("Loss {:.4f}, KD loss {:.4f}".format(loss, kd_loss))
         return loss, kd_loss, preds
 
     @torch.no_grad()
