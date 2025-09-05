@@ -247,6 +247,13 @@ class Trainer:
     def validate(self, ):
         pass
 
+    def get_progressive_module(self, ):
+        if hasattr(self.config.trainer, "progressive"):
+            progressive_modules = [module for module in self.task_wrapper.modules() if hasattr(module, "chunk_size")]
+            self.config.trainer.progressive.ratio = [int(x * self.max_step) for x in self.config.trainer.progressive.ratio]
+            return progressive_modules, 0
+        return None, None
+
     def train(self, ):
         if self.step >= self.max_step - 1:
             return
@@ -262,8 +269,20 @@ class Trainer:
                 except StopIteration:
                     trainloader_iter = iter(self.train_loader)
                     next(trainloader_iter)
-
+        progressive_module, progressive_stage = self.get_progressive_module()
+        while progressive_module is not None and self.config.trainer.progressive.ratio[progressive_stage] < self.step + 1:
+            torch._dynamo.reset()
+            for p in progressive_module:
+                p.chunk_size = self.config.trainer.progressive.chunk_size[progressive_stage]
+            progressive_stage += 1
+            self.task_wrapper = torch.compile(self.task_wrapper._orig_module)
         for i in train_iterator:
+            if self.config.trainer.progressive.ratio[progressive_stage] == i:
+                torch._dynamo.reset()
+                for p in progressive_module:
+                    p.chunk_size = self.config.trainer.progressive.chunk_size[progressive_stage]
+                progressive_stage += 1
+                self.task_wrapper = torch.compile(self.task_wrapper._orig_module)
             torch.cuda.synchronize()
             t0 = time.time()
             train_loss = 0.0
