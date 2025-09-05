@@ -2,8 +2,8 @@
 defaults:
   - /data: dolmino_mix/olmo_50B_runai
   - /model/backbone: sequence_interleave
-  - /model/backbone/layer@model.backbone.seq_cell: local_attention
-  - /model/backbone/layer@model.backbone.seq_cell1: rat
+  - /model/backbone/layer/olmo@model.backbone.seq_cell: local_attention
+  - /model/backbone/layer/olmo@model.backbone.seq_cell1: rat
   - /model/backbone/layer/olmo@model.backbone.hidden_cell: ffn
   - /model/head: lm
   - /model/embedding: lm

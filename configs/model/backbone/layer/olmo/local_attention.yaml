@@ -1,11 +1,9 @@
-_name_: olmo_rat_guide_linear
+_name_: olmo_local_attention
 d_model: ${model.backbone.d_model}
 d_head: 128
 num_head: ${eval:${.d_model} // ${.d_head}}
 k_channel: ${.d_head}
 bias: ${model.backbone.bias}
-init: ${model.backbone.init}
-chunk_size: 4
 ln: ${model.backbone.ln}
-fgate_dim: ${eval:${.d_model} // 16}
-mix: replace
+init: ${model.backbone.init}
+window_size: 1024
